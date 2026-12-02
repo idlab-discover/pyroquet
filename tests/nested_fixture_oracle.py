@@ -267,8 +267,30 @@ def compare(path, binary=None, projection=None):
     return result
 
 
+def write_corrupt_v2_values():
+    # Keep levels, declared sizes and footer intact. Only the GZIP value
+    # stream is invalid, so the structural pass can succeed on this page.
+    out = pa.BufferOutputStream()
+    values = pa.array([[7, None, 7]] * 256, type=pa.list_(pa.int32()))
+    pq.write_table(pa.table({'items': values}), out, data_page_version='2.0',
+                   compression='GZIP', use_dictionary=False)
+    raw = bytearray(out.getvalue().to_pybytes())
+    meta = pq.ParquetFile(pa.BufferReader(raw)).metadata.row_group(0).column(0)
+    offset = meta.data_page_offset
+    stream = NumpyIO(bytes(raw[offset:]))
+    header = ThriftObject.from_buffer(stream, 'PageHeader')
+    page = header.data_page_header_v2
+    assert header.type == 3 and page.is_compressed
+    levels = page.repetition_levels_byte_length + page.definition_levels_byte_length
+    start = offset + stream.tell() + levels
+    assert raw[start:start + 2] == b'\x1f\x8b'
+    raw[start] = 0
+    (OUT / 'corrupt-v2-gzip-values.parquet').write_bytes(raw)
+
+
 def generate():
     OUT.mkdir(parents=True, exist_ok=True)
+    write_corrupt_v2_values()
     element = pa.field('element', pa.int64(), nullable=True)
     schema = pa.schema([
         pa.field('s', pa.struct([pa.field('x', pa.int32()), pa.field('inner', pa.struct([pa.field('z', pa.float64())])),

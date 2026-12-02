@@ -58,5 +58,15 @@ def test_empty_projection_retains_rows_with_zero_budget() raises:
         _ = load_nested_table(path, empty_path^)
 
 
+def test_v2_value_stream_is_checked_after_structural_scan() raises:
+    var path = "build/nested-fixtures/corrupt-v2-gzip-values.parquet"
+    try:
+        _ = load_nested_table(path)
+    except err:
+        assert_equal(String(err), "Invalid, truncated or stalled GZIP stream")
+        return
+    raise Error("Accepted corrupt compressed V2 values")
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

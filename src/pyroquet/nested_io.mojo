@@ -395,8 +395,21 @@ def _scan_leaf(
             var h = next.value().header
             if h.page_type == PageType.DICTIONARY_PAGE:
                 continue
-            var data = file.read_bytes(h.compressed_page_size)
-            data = _page_body(data^, h, col.codec)
+            var data: List[UInt8]
+            if h.page_type == PageType.DATA_PAGE_V2:
+                # The parsed header bounds this uncompressed prefix. The
+                # materialization pass will read and check the value stream.
+                var size = (
+                    h.repetition_levels_byte_length
+                    + h.definition_levels_byte_length
+                )
+                data = file.read_bytes(size)
+                if len(data) != size:
+                    raise Error("Short V2 level prefix read")
+            else:
+                data = _page_body(
+                    file.read_bytes(h.compressed_page_size), h, col.codec
+                )
             var levels = _NestedLevels(
                 data, h, node.max_repetition_level, node.max_definition_level
             )
