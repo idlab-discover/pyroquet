@@ -4,8 +4,8 @@ from std.io.file import FileHandle
 from .format.metadata import FileMetadata, SchemaElement
 from .format.pages import PageLimits, PageHeader, _ColumnPages
 from .format.hybrid import _HybridDecoder
-from .format.binary_values import decode_plain_binary
-from .format.boolean_values import decode_boolean_values
+from .format.binary_values import decode_plain_binary, _PlainBinaryValues
+from .format.boolean_values import _decode_boolean_at
 from .format.flat_pages import _page_body, _flat_page_values
 from .binary_column import BinaryColumn, BinaryBuilder
 from .string_column import StringColumn, _validate_string_binary
@@ -113,13 +113,10 @@ def _load_binary_from_file(
                 for i in range(h.num_values):
                     var row = output + i
                     validity[row // 8] |= UInt8(1) << UInt8(row % 8)
-            var payload = List[UInt8]()
-            payload.reserve(len(data) - start)
-            for i in range(start, len(data)):
-                payload.append(data[i])
+            var payload = Span(data)[start:]
             if kind == SchemaNode.BOOLEAN:
-                var decoded = decode_boolean_values(
-                    payload, present, h.encoding
+                var decoded = _decode_boolean_at(
+                    data, start, present, h.encoding
                 )
                 var used = 0
                 for i in range(h.num_values):
@@ -133,7 +130,7 @@ def _load_binary_from_file(
                     h.encoding == Encoding.PLAIN_DICTIONARY
                     or h.encoding == Encoding.RLE_DICTIONARY
                 )
-                var decoded = BinaryColumn([0], [])
+                var plain = _PlainBinaryValues(payload, width)
                 var ids = _HybridDecoder(0, 0, 0, 0)
                 match h.encoding:
                     case Encoding.PLAIN_DICTIONARY | Encoding.RLE_DICTIONARY:
@@ -142,20 +139,17 @@ def _load_binary_from_file(
                                 "Missing binary dictionary or ID bit width"
                             )
                         ids = _HybridDecoder(
-                            1, len(payload), Int(payload[0]), present
+                            start + 1, len(data), Int(payload[0]), present
                         )
                     case Encoding.PLAIN:
-                        decoded = decode_plain_binary(
-                            payload, present, width, page_limits.max_page_bytes
-                        )
+                        _ = plain.validate(present, page_limits.max_page_bytes)
                     case _:
                         raise Error("Unsupported binary value encoding")
-                var used = 0
                 for i in range(h.num_values):
                     var row = output + i
                     if validity[row // 8] & (UInt8(1) << UInt8(row % 8)):
                         if indexed:
-                            var index = Int(ids.next(payload))
+                            var index = Int(ids.next(data))
                             if index >= len(dictionary):
                                 raise Error("Binary dictionary ID out of range")
                             if kind == SchemaNode.ENUM:
@@ -164,10 +158,9 @@ def _load_binary_from_file(
                                 builder.append(dictionary.value(index))
                         else:
                             if kind == SchemaNode.ENUM:
-                                enums.append_bytes(decoded.value(used))
+                                enums.append_bytes(plain.next())
                             else:
-                                builder.append(decoded.value(used))
-                        used += 1
+                                builder.append(plain.next())
                     else:
                         if kind == SchemaNode.ENUM:
                             enums.append_null()

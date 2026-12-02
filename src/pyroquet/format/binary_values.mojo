@@ -9,48 +9,64 @@ def decode_plain_binary(
     fixed_width: Int = 0,
     max_bytes: Int = 1073741824,
 ) raises -> BinaryColumn:
-    """Validate the entire payload before allocating the decoded arena.
-
-    Count describes present values (or dictionary entries), not nullable rows.
-    Fixed-width multiplication is checked through division before any copy.
-    """
-    if count < 0 or fixed_width < 0 or max_bytes < 0:
-        raise Error("Invalid binary payload limits")
-    if count >= Int.MAX // 8:
-        raise Error("Binary offset allocation overflow")
-    var pos = 0
-    var total = 0
-    if fixed_width != 0:
-        if count > len(data) // fixed_width or count * fixed_width != len(data):
-            raise Error("Fixed binary payload length mismatch")
-        total = len(data)
-    else:
-        for _ in range(count):
-            var width = _length(data, pos)
-            pos += 4
-            if width > len(data) - pos:
-                raise Error("Truncated binary value")
-            if width > max_bytes - total:
-                raise Error("Binary byte budget exceeded")
-            total += width
-            pos += width
-        if pos != len(data):
-            raise Error("Trailing binary payload bytes")
-    if total > max_bytes:
-        raise Error("Binary byte budget exceeded")
+    """Materialize independent storage for callers and dictionary pages."""
+    var values = _PlainBinaryValues(Span(data), fixed_width)
+    var total = values.validate(count, max_bytes)
     var builder = BinaryBuilder(max_bytes, fixed_width, byte_capacity=total)
-    pos = 0
     for _ in range(count):
-        var width = fixed_width
-        if fixed_width == 0:
-            width = _length(data, pos)
-            pos += 4
-        builder.append(Span(data)[pos : pos + width])
-        pos += width
+        builder.append(values.next())
     return builder^.freeze()
 
 
-def _length(data: List[UInt8], pos: Int) raises -> Int:
+struct _PlainBinaryValues[origin: ImmOrigin](Copyable, Movable):
+    """Borrow consecutive values from one bounded PLAIN page section."""
+
+    var _data: Span[UInt8, Self.origin]
+    var _width: Int
+    var _pos: Int
+
+    def __init__(out self, data: Span[UInt8, Self.origin], fixed_width: Int):
+        self._data = data
+        self._width = fixed_width
+        self._pos = 0
+
+    def validate(self, count: Int, max_bytes: Int) raises -> Int:
+        """Check exact framing and return the arena size before copying."""
+        if count < 0 or self._width < 0 or max_bytes < 0:
+            raise Error("Invalid binary payload limits")
+        if count >= Int.MAX // 8:
+            raise Error("Binary offset allocation overflow")
+        var size = len(self._data)
+        if self._width != 0:
+            if count > size // self._width or count * self._width != size:
+                raise Error("Fixed binary payload length mismatch")
+            if size > max_bytes:
+                raise Error("Binary byte budget exceeded")
+            return size
+        var check = self.copy()
+        var total = 0
+        for _ in range(count):
+            var width = len(check.next())
+            if width > max_bytes - total:
+                raise Error("Binary byte budget exceeded")
+            total += width
+        if check._pos != size:
+            raise Error("Trailing binary payload bytes")
+        return total
+
+    def next(mut self) raises -> Span[UInt8, Self.origin]:
+        var width = self._width
+        if width == 0:
+            width = _length(self._data, self._pos)
+            self._pos += 4
+        if width > len(self._data) - self._pos:
+            raise Error("Truncated binary value")
+        var start = self._pos
+        self._pos += width
+        return self._data[start : self._pos]
+
+
+def _length(data: Span[UInt8, _], pos: Int) raises -> Int:
     if pos < 0 or pos > len(data) or len(data) - pos < 4:
         raise Error("Truncated binary length prefix")
     var result = UInt32(0)

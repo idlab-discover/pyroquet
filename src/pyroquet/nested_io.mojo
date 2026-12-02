@@ -19,8 +19,8 @@ from .format.nested_levels import _NestedLevels
 from .format.flat_pages import _page_body
 from .format.hybrid import _HybridDecoder
 from .format.delta import _DeltaDecoder
-from .format.binary_values import decode_plain_binary
-from .format.boolean_values import decode_boolean_values
+from .format.binary_values import decode_plain_binary, _PlainBinaryValues
+from .format.boolean_values import _decode_boolean_at
 from .numojo_io import (
     _matches_numeric,
     _plain_value,
@@ -663,12 +663,12 @@ def _read_binary(
                 continue
             var framing = _page_counts(data, h, node)
             var present = framing[1]
-            var payload = List[UInt8]()
-            payload.extend(Span(data)[framing[0] :])
+            var start = framing[0]
+            var payload = Span(data)[start:]
             var levels = _NestedLevels(
                 data, h, node.max_repetition_level, node.max_definition_level
             )
-            var decoded = BinaryColumn([0], [])
+            var plain = _PlainBinaryValues(payload, width)
             var booleans = BooleanColumn(0, [])
             var ids = _HybridDecoder(0, 0, 0, 0)
             var indexed = (
@@ -678,19 +678,19 @@ def _read_binary(
             if kind == SchemaNode.BOOLEAN:
                 if _bitmap_bytes(present) > limits.max_page_bytes:
                     raise Error("Boolean decoded page workspace exceeds budget")
-                booleans = decode_boolean_values(payload, present, h.encoding)
+                booleans = _decode_boolean_at(data, start, present, h.encoding)
             elif indexed:
                 if not has_dictionary or len(payload) == 0:
                     raise Error("Nested binary dictionary/ID width missing")
-                ids = _HybridDecoder(1, len(payload), Int(payload[0]), present)
+                ids = _HybridDecoder(
+                    start + 1, len(data), Int(payload[0]), present
+                )
             elif h.encoding == Encoding.PLAIN:
                 if present >= limits.max_page_bytes // 8:
                     raise Error(
                         "Binary decoded page offsets exceed workspace budget"
                     )
-                decoded = decode_plain_binary(
-                    payload, present, width, limits.max_page_bytes
-                )
+                _ = plain.validate(present, limits.max_page_bytes)
             else:
                 raise Error("Unsupported nested binary encoding")
             var used = 0
@@ -713,7 +713,7 @@ def _read_binary(
                     else:
                         builder.append_null()
                 elif indexed:
-                    var index = Int(ids.next(payload))
+                    var index = Int(ids.next(data))
                     if index >= len(dictionary):
                         raise Error(
                             "Nested binary dictionary index out of range"
@@ -724,9 +724,9 @@ def _read_binary(
                         builder.append(dictionary.value(index))
                 else:
                     if kind == SchemaNode.ENUM:
-                        enum_builder.append_bytes(decoded.value(used))
+                        enum_builder.append_bytes(plain.next())
                     else:
-                        builder.append(decoded.value(used))
+                        builder.append(plain.next())
                 used += Int(valid)
                 output += 1
             levels.finish()

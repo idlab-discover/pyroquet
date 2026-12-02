@@ -7,6 +7,18 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PRELUDE = "from pyroquet.binary_column import BinaryColumn, BinaryBuilder\n"
 CASES = {
+    "page_value_escape": (False, """
+from pyroquet.format.binary_values import _PlainBinaryValues
+
+def escape() raises -> Span[UInt8, ImmStaticOrigin]:
+    var page: List[UInt8] = [255]
+    var values = _PlainBinaryValues(Span(page), 1)
+    _ = values.validate(1, 1)
+    return values.next()
+
+def main() raises:
+    print(escape()[0])
+"""),
     "table_escape": (False, """
 from pyroquet import Schema, SchemaNode, Column, Table
 

@@ -6,6 +6,7 @@ from pyroquet.format.binary_values import (
     encode_plain_binary,
 )
 from pyroquet.format.boolean_values import (
+    _decode_boolean_at,
     decode_boolean_values,
     encode_plain_boolean,
 )
@@ -92,6 +93,29 @@ def test_boolean_rle_prefix_and_packing() raises:
         _ = decode_boolean_values([1, 0, 0, 0, 18], 9, encoding=3)
     with assert_raises():
         _ = decode_boolean_values([], 0, encoding=8)
+
+
+def test_boolean_values_after_levels() raises:
+    var page: List[UInt8] = [0, 0, 255]
+    var plain = _decode_boolean_at(page, 2, 3, 0)
+    assert_equal(page[2], UInt8(255))
+    page[2] = 0
+    assert_equal(plain.value(2).value(), True)
+    var empty = _decode_boolean_at(page, len(page), 0, 0)
+    assert_equal(len(empty), 0)
+    with assert_raises():
+        _ = _decode_boolean_at(page, 1, 3, 0)
+    with assert_raises():
+        _ = _decode_boolean_at(page, -1, 0, 0)
+    with assert_raises():
+        _ = _decode_boolean_at(page, len(page) + 1, 0, 0)
+
+    var rle: List[UInt8] = [255, 2, 0, 0, 0, 18, 1]
+    var decoded = _decode_boolean_at(rle, 1, 9, 3)
+    assert_equal(decoded.value(8).value(), True)
+    rle.append(0)
+    with assert_raises():
+        _ = _decode_boolean_at(rle, 1, 9, 3)
 
 
 def test_boolean_long_run_and_empty_rle() raises:

@@ -8,26 +8,35 @@ from .codes import Encoding
 def decode_boolean_values(
     data: List[UInt8], count: Int, encoding: Int = 0
 ) raises -> BooleanColumn:
+    return _decode_boolean_at(data, 0, count, encoding)
+
+
+def _decode_boolean_at(
+    data: List[UInt8], start: Int, count: Int, encoding: Int
+) raises -> BooleanColumn:
+    if start < 0 or start > len(data):
+        raise Error("Boolean payload start outside page")
     if count < 0:
         raise Error("Negative Boolean present count")
     var size = count // 8 + Int(count % 8 != 0)
     if encoding == Encoding.PLAIN:
-        if len(data) != size:
+        if len(data) - start != size:
             raise Error("Boolean PLAIN length mismatch")
-        var values = data.copy()
+        var values = List[UInt8]()
+        values.extend(Span(data)[start:])
         if count % 8 != 0:
             values[size - 1] &= (UInt8(1) << UInt8(count % 8)) - 1
         return BooleanColumn(count, values^)
     if encoding != Encoding.RLE:
         raise Error("Unsupported Boolean value encoding")
-    if len(data) < 4:
+    if len(data) - start < 4:
         raise Error("Truncated Boolean RLE length")
     var length = UInt32(0)
     for i in range(4):
-        length |= UInt32(data[i]) << UInt32(i * 8)
-    if Int(length) != len(data) - 4:
+        length |= UInt32(data[start + i]) << UInt32(i * 8)
+    if Int(length) != len(data) - start - 4:
         raise Error("Boolean RLE length mismatch")
-    var decoder = _HybridDecoder(4, len(data), 1, count)
+    var decoder = _HybridDecoder(start + 4, len(data), 1, count)
     var values = List[UInt8]()
     for _ in range(size):
         values.append(0)
