@@ -1,5 +1,5 @@
 """Transactional flat mixed scalar writing with independent column pages."""
-from std.sys import size_of
+from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
 from .table import Table
 from .schema import SchemaNode
 from .binary_write import _write_binary_chunk
@@ -79,19 +79,6 @@ def save_table(
     var schema = table.schema()
     var fields = List[_WrittenField](capacity=columns)
     var configured = List[NumericWriteOptions](capacity=columns)
-    comptime types = [
-        DType.int8,
-        DType.uint8,
-        DType.int16,
-        DType.uint16,
-        DType.int32,
-        DType.uint32,
-        DType.int64,
-        DType.uint64,
-        DType.float16,
-        DType.float32,
-        DType.float64,
-    ]
     for c in range(columns):
         var setting = ColumnWriteOptions()
         if len(column_options) != 0:
@@ -110,32 +97,22 @@ def save_table(
         var name = node.name()
         if name.byte_length() == 0:
             raise Error("Output column name must be nonempty")
-        comptime for t in range(len(types)):
-            comptime dtype = types[t]
+        comptime for t in range(len(NUMERIC_DTYPES)):
+            comptime dtype = NUMERIC_DTYPES[t]
             if table.column(c).kind() == SchemaNode.numeric_kind[dtype]():
-                comptime width = 2 if dtype == DType.float16 else (
-                    8 if size_of[Scalar[dtype]]() == 8 else 4
-                )
+                comptime width = NumericLayout[dtype].plain_bytes
                 numeric_options.validate(
                     width, rows, table.column(c).null_count()
                 )
-                comptime floating = dtype == DType.float16 or dtype == DType.float32 or dtype == DType.float64
-                comptime physical = (
-                    7 if dtype
-                    == DType.float16 else (4 if dtype == DType.float32 else 5)
-                ) if floating else (2 if width == 8 else 1)
-                comptime integer_width = 0 if floating else size_of[
-                    Scalar[dtype]
-                ]() * 8
                 fields.append(
                     _WrittenField(
                         name.copy(),
-                        physical,
-                        integer_width,
+                        NumericLayout[dtype].physical_type,
+                        NumericLayout[dtype].integer_width,
                         dtype.is_signed(),
                         node.nullable(),
                         setting.codec,
-                        2 if dtype == DType.float16 else 0,
+                        width if dtype == DType.float16 else 0,
                         is_float16=dtype == DType.float16,
                     )
                 )
@@ -179,8 +156,8 @@ def save_table(
                     )
                 )
                 continue
-            comptime for t in range(len(types)):
-                comptime dtype = types[t]
+            comptime for t in range(len(NUMERIC_DTYPES)):
+                comptime dtype = NUMERIC_DTYPES[t]
                 if table.column(c).kind() == SchemaNode.numeric_kind[dtype]():
                     chunks.append(
                         _write_numeric_chunk[dtype](

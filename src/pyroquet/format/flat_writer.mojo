@@ -1,5 +1,6 @@
 """Bounded footer and header emission for flat PLAIN column chunks."""
 from compact_protocol import CompactWriter, CompactType, CompactLimits
+from .._numeric_layout import NumericLayout
 from .codes import Encoding, PageHeaderField, PageType
 
 
@@ -257,7 +258,7 @@ def _numeric_footer(
             signed,
             nullable,
             codec,
-            2 if is_float16 else 0,
+            NumericLayout[DType.float16].plain_bytes if is_float16 else 0,
             is_float16=is_float16,
         )
     )

@@ -4,9 +4,9 @@ LogicalTypes.md Lists/Backward-compatibility rules control legacy interpretation
 Two passes establish exact storage cardinalities before typed materialization.
 """
 from std.io.file import FileHandle
-from std.sys import size_of
 from compact_protocol import CompactLimits
 from numojo.routines.creation import empty
+from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
 from .format.footer import _read_footer_bytes_from_file
 from .format.metadata import (
     FileMetadata,
@@ -63,21 +63,11 @@ def _leaf_overhead(kind: Int, count: Int, budget: Int) raises -> Int:
         if bytes > budget - bytes:
             raise Error("Nested Boolean output exceeds budget")
         return bytes * 2
-    var width = 8
-    if kind == SchemaNode.INT8 or kind == SchemaNode.UINT8:
-        width = 1
-    elif (
-        kind == SchemaNode.INT16
-        or kind == SchemaNode.UINT16
-        or kind == SchemaNode.FLOAT16
-    ):
-        width = 2
-    elif (
-        kind == SchemaNode.INT32
-        or kind == SchemaNode.UINT32
-        or kind == SchemaNode.FLOAT32
-    ):
-        width = 4
+    var width = 8  # Budget per offset for binary and string leaves.
+    comptime for i in range(len(NUMERIC_DTYPES)):
+        comptime dtype = NUMERIC_DTYPES[i]
+        if kind == SchemaNode.numeric_kind[dtype]():
+            width = NumericLayout[dtype].native_bytes
     var extra = Int(
         kind == SchemaNode.BINARY
         or kind == SchemaNode.FIXED_BINARY
@@ -89,22 +79,9 @@ def _leaf_overhead(kind: Int, count: Int, budget: Int) raises -> Int:
 
 
 def _kind(node: SchemaElement) -> Int:
-    comptime types = [
-        DType.int8,
-        DType.uint8,
-        DType.int16,
-        DType.uint16,
-        DType.int32,
-        DType.uint32,
-        DType.int64,
-        DType.uint64,
-        DType.float16,
-        DType.float32,
-        DType.float64,
-    ]
-    comptime for i in range(len(types)):
-        if _matches_numeric[types[i]](node):
-            return SchemaNode.numeric_kind[types[i]]()
+    comptime for i in range(len(NUMERIC_DTYPES)):
+        if _matches_numeric[NUMERIC_DTYPES[i]](node):
+            return SchemaNode.numeric_kind[NUMERIC_DTYPES[i]]()
     return _binary_leaf_kind(node)
 
 
@@ -535,9 +512,10 @@ def _read_numeric[
                 or h.encoding == Encoding.RLE_DICTIONARY
             )
             var ids = _HybridDecoder(0, 0, 0, 0)
-            var delta = _DeltaDecoder[
-                64 if size_of[Scalar[dtype]]() == 8 else 32
-            ](data, len(data), len(data), 0)
+            comptime delta_bits = 64 if NumericLayout[
+                dtype
+            ].native_bytes == 8 else 32
+            var delta = _DeltaDecoder[delta_bits](data, len(data), len(data), 0)
             match h.encoding:
                 case Encoding.PLAIN_DICTIONARY | Encoding.RLE_DICTIONARY:
                     if not has_dictionary or pos >= len(data):
@@ -548,16 +526,14 @@ def _read_numeric[
                         pos + 1, len(data), Int(data[pos]), present
                     )
                 case Encoding.DELTA_BINARY_PACKED:
-                    comptime if dtype == DType.float16 or dtype == DType.float32 or dtype == DType.float64:
+                    comptime if not dtype.is_integral():
                         raise Error("Delta requires physical INT32/INT64")
                     else:
-                        delta = _DeltaDecoder[
-                            64 if size_of[Scalar[dtype]]() == 8 else 32
-                        ](data, pos, len(data), present)
+                        delta = _DeltaDecoder[delta_bits](
+                            data, pos, len(data), present
+                        )
                 case Encoding.PLAIN:
-                    comptime width = 2 if dtype == DType.float16 else (
-                        8 if size_of[Scalar[dtype]]() == 8 else 4
-                    )
+                    comptime width = NumericLayout[dtype].plain_bytes
                     if (len(data) - pos) % width != 0 or (
                         len(data) - pos
                     ) // width != present:
@@ -587,9 +563,7 @@ def _read_numeric[
                         value = _delta_value[dtype](delta.next(data))
                     else:
                         value = _plain_value[dtype](data, pos)
-                        pos += 2 if dtype == DType.float16 else (
-                            8 if size_of[Scalar[dtype]]() == 8 else 4
-                        )
+                        pos += NumericLayout[dtype].plain_bytes
                 else:
                     nulls += 1
                 values.unsafe_ptr()[unsafe_offset=output] = value
@@ -805,19 +779,6 @@ def load_nested_table(
         )
         counts.append(count)
     var columns = List[Column]()
-    comptime types = [
-        DType.int8,
-        DType.uint8,
-        DType.int16,
-        DType.uint16,
-        DType.int32,
-        DType.uint32,
-        DType.int64,
-        DType.uint64,
-        DType.float16,
-        DType.float32,
-        DType.float64,
-    ]
     for i in range(len(plan.leaves)):
         var kind = plan.nodes[plan.leaf_nodes[i]].kind()
         if (
@@ -838,10 +799,10 @@ def load_nested_table(
                 _charge(budget, column.binary().byte_size())
             columns.append(column^)
         else:
-            comptime for t in range(len(types)):
-                if kind == SchemaNode.numeric_kind[types[t]]():
+            comptime for t in range(len(NUMERIC_DTYPES)):
+                if kind == SchemaNode.numeric_kind[NUMERIC_DTYPES[t]]():
                     columns.append(
-                        _read_numeric[types[t]](
+                        _read_numeric[NUMERIC_DTYPES[t]](
                             file, metadata, plan, i, counts[i], page_limits
                         )
                     )

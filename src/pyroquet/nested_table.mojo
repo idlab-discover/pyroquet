@@ -6,6 +6,7 @@ list offsets address compact element slots. Absent ancestors mask descendants.
 """
 from numojo.core.ndarray import NDArray
 from std.sys import size_of
+from ._numeric_layout import NUMERIC_DTYPES
 from .schema import Schema, SchemaNode
 from .table import Column
 from .storage import FrozenBuffer
@@ -86,21 +87,8 @@ def _column_valid(column: Column, row: Int) raises -> Bool:
         or column.kind() == SchemaNode.FIXED_BINARY
     ):
         return column.binary().is_valid(row)
-    comptime types = [
-        DType.int8,
-        DType.uint8,
-        DType.int16,
-        DType.uint16,
-        DType.int32,
-        DType.uint32,
-        DType.int64,
-        DType.uint64,
-        DType.float16,
-        DType.float32,
-        DType.float64,
-    ]
-    comptime for t in range(len(types)):
-        comptime dtype = types[t]
+    comptime for t in range(len(NUMERIC_DTYPES)):
+        comptime dtype = NUMERIC_DTYPES[t]
         if column.kind() == SchemaNode.numeric_kind[dtype]():
             return Bool(column.numeric[dtype]().value(row))
     raise Error("Unsupported nested primitive")

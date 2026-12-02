@@ -4,6 +4,7 @@ Nodes reference earlier parent nodes. This represents a tree without recursive
 allocation. Numeric leaf identities are independent of their physical encoding.
 """
 
+from ._numeric_layout import NUMERIC_DTYPES
 from .storage import FrozenBuffer
 
 
@@ -80,31 +81,11 @@ struct SchemaNode(Copyable, Movable):
         return -1
 
     def dtype(self) raises -> DType:
-        match self._kind:
-            case Self.UINT32:
-                return DType.uint32
-            case Self.INT8:
-                return DType.int8
-            case Self.UINT8:
-                return DType.uint8
-            case Self.INT16:
-                return DType.int16
-            case Self.UINT16:
-                return DType.uint16
-            case Self.INT32:
-                return DType.int32
-            case Self.INT64:
-                return DType.int64
-            case Self.UINT64:
-                return DType.uint64
-            case Self.FLOAT16:
-                return DType.float16
-            case Self.FLOAT32:
-                return DType.float32
-            case Self.FLOAT64:
-                return DType.float64
-            case _:
-                raise Error("Schema node is not numeric")
+        comptime for i in range(len(NUMERIC_DTYPES)):
+            comptime dtype = NUMERIC_DTYPES[i]
+            if self._kind == Self.numeric_kind[dtype]():
+                return dtype
+        raise Error("Schema node is not numeric")
 
     def parent(self) -> Int:
         return self._parent

@@ -1,7 +1,7 @@
 """Write a borrowed numeric column as bounded PLAIN V1/V2 pages."""
 from std.memory import bitcast
-from std.sys import size_of
 from std.sys.info import Endian
+from ._numeric_layout import NumericLayout
 from .io import NewFile
 from .numeric_column import NumericColumn, _check_numeric
 from .format.flat_writer import _WrittenGroup, _numeric_footer
@@ -19,11 +19,11 @@ def _append_plain[dtype: DType](mut bytes: List[UInt8], value: Scalar[dtype]):
         var bits = bitcast[DType.uint16](value)
         bytes.append(UInt8(bits))
         bytes.append(UInt8(bits >> 8))
-    elif size_of[Scalar[dtype]]() == 8:
+    elif NumericLayout[dtype].native_bytes == 8:
         var bits = bitcast[DType.uint64](value)
         comptime for j in range(8):
             bytes.append(UInt8(bits >> UInt64(j * 8)))
-    elif size_of[Scalar[dtype]]() == 4:
+    elif NumericLayout[dtype].native_bytes == 4:
         _append_u32(bytes, bitcast[DType.uint32](value))
     elif dtype.is_signed():
         # Narrow signed physical INT32 values must be sign-extended.
@@ -50,9 +50,7 @@ def _numeric_page[
     ):
         raise Error("Invalid numeric page range")
     var bytes = List[UInt8]()
-    comptime width = 2 if dtype == DType.float16 else (
-        8 if size_of[Scalar[dtype]]() == 8 else 4
-    )
+    comptime width = NumericLayout[dtype].plain_bytes
     var level_bytes = 0
     var groups = count // 8 + Int(count % 8 != 0)
     var header = UInt32(groups * 2 + 1)
@@ -85,7 +83,9 @@ def _numeric_page[
                             packed |= UInt8(1) << UInt8(j)
                 bytes.append(packed)
     var values = column.values().unsafe_ptr()
-    comptime if width == size_of[Scalar[dtype]]() and Endian.native() == .little:
+    comptime if width == NumericLayout[
+        dtype
+    ].native_bytes and Endian.native() == .little:
         if column.null_count() == 0:
             # NumericColumn guarantees unit stride and the page range is checked.
             bytes.extend(
@@ -119,9 +119,7 @@ def _write_numeric_chunk[
     mut offset: Int64,
 ) raises -> _WrittenGroup:
     """Emit one borrowed row range, retaining only bounded page staging."""
-    comptime width = 2 if dtype == DType.float16 else (
-        8 if size_of[Scalar[dtype]]() == 8 else 4
-    )
+    comptime width = NumericLayout[dtype].plain_bytes
     var group_offset = offset
     var written = 0
     var nulls = 0
@@ -171,9 +169,7 @@ def save_numeric[
     Publication requires same-filesystem hard links; crash durability is not promised.
     """
     _check_numeric[dtype]()
-    comptime width = 2 if dtype == DType.float16 else (
-        8 if size_of[Scalar[dtype]]() == 8 else 4
-    )
+    comptime width = NumericLayout[dtype].plain_bytes
     options.validate(width, column.size(), column.null_count())
     var name = column.name()
     if name.byte_length() == 0:
@@ -196,24 +192,10 @@ def save_numeric[
             )
         )
         start += count
-    comptime physical = (
-        7 if dtype == DType.float16 else (4 if dtype == DType.float32 else 5)
-    ) if (
-        dtype == DType.float16
-        or dtype == DType.float32
-        or dtype == DType.float64
-    ) else (
-        2 if width == 8 else 1
-    )
-    comptime integer_width = 0 if (
-        dtype == DType.float16
-        or dtype == DType.float32
-        or dtype == DType.float64
-    ) else size_of[Scalar[dtype]]() * 8
     var footer = _numeric_footer(
         name,
-        physical,
-        integer_width,
+        NumericLayout[dtype].physical_type,
+        NumericLayout[dtype].integer_width,
         dtype.is_signed(),
         options.nullable,
         column.size(),

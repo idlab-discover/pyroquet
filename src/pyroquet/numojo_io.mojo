@@ -4,11 +4,11 @@ NuMojo owns the sole decoded value allocation. Parquet contributes a packed
 validity bitmap; null slots are initialized to zero, not a sentinel. Numeric
 NuMojo operations do not automatically apply the bitmap.
 """
+from ._numeric_layout import NumericLayout
 from .compression import validate_codec
 from std.memory import bitcast, unsafe_memcpy
 from std.sys.info import Endian
 from std.io.file import FileHandle
-from std.sys import size_of
 from numojo.core.ndarray import NDArray
 from numojo.routines.creation import empty
 from compact_protocol import CompactLimits
@@ -31,23 +31,19 @@ from .format.codes import Encoding, PageType
 
 def _matches_numeric[dtype: DType](node: SchemaElement) -> Bool:
     _check_numeric[dtype]()
+    if node.physical_type != NumericLayout[dtype].physical_type:
+        return False
     comptime if dtype == DType.float16:
         return (
-            node.physical_type == 7
-            and node.type_length == 2
+            node.type_length == NumericLayout[dtype].plain_bytes
             and node.logical_type == 15
             and node.converted_type == -1
         )
-    elif dtype == DType.float32 or dtype == DType.float64:
-        return (
-            node.physical_type == (4 if dtype == DType.float32 else 5)
-            and node.logical_type == -1
-            and node.converted_type == -1
-        )
+    elif not dtype.is_integral():
+        return node.logical_type == -1 and node.converted_type == -1
     else:
         return (
-            node.physical_type == (2 if size_of[Scalar[dtype]]() == 8 else 1)
-            and node.integer_width == size_of[Scalar[dtype]]() * 8
+            node.integer_width == NumericLayout[dtype].integer_width
             and node.integer_signed == dtype.is_signed()
             and (
                 node.logical_type == 10
@@ -67,9 +63,7 @@ def _plain_value[
     dtype: DType
 ](bytes: List[UInt8], offset: Int) raises -> Scalar[dtype]:
     _check_numeric[dtype]()
-    comptime width = 2 if dtype == DType.float16 else (
-        8 if size_of[Scalar[dtype]]() == 8 else 4
-    )
+    comptime width = NumericLayout[dtype].plain_bytes
     if offset < 0 or offset > len(bytes) or len(bytes) - offset < width:
         raise Error("Truncated numeric payload")
     comptime if dtype == DType.float16:
@@ -83,7 +77,7 @@ def _plain_value[
         return bitcast[dtype](bits)
     else:
         var bits = _u32(bytes, offset, len(bytes))
-        comptime if size_of[Scalar[dtype]]() == 4:
+        comptime if NumericLayout[dtype].native_bytes == 4:
             return bitcast[dtype](bits)
         elif dtype.is_signed():
             var signed = bitcast[DType.int32](bits)
@@ -114,9 +108,7 @@ def _decode_plain_values[
     result, which must not be published. Scalars require no destruction.
     """
     _check_numeric[dtype]()
-    comptime width = 2 if dtype == DType.float16 else (
-        8 if size_of[Scalar[dtype]]() == 8 else 4
-    )
+    comptime width = NumericLayout[dtype].plain_bytes
     if (
         start < 0
         or start > len(bytes)
@@ -125,7 +117,9 @@ def _decode_plain_values[
         or (len(bytes) - start) % width != 0
     ):
         raise Error("PLAIN byte length disagrees with value count")
-    comptime if size_of[Scalar[dtype]]() >= 4 and Endian.native() == .little:
+    comptime if NumericLayout[
+        dtype
+    ].native_bytes >= 4 and Endian.native() == .little:
         if count != 0:
             unsafe_memcpy(
                 dest=destination.unsafe_bitcast[UInt8](),
@@ -214,9 +208,10 @@ def _decode_numeric_page_impl[
     var framing = _flat_page_values(bytes, h, nullable, bitmap, output)
     var data_start = framing[0]
     var present = framing[1]
-    if not indexed and len(bytes) - data_start != present * (
-        2 if dtype
-        == DType.float16 else (8 if size_of[Scalar[dtype]]() == 8 else 4)
+    if (
+        not indexed
+        and len(bytes) - data_start
+        != present * NumericLayout[dtype].plain_bytes
     ):
         raise Error("PLAIN byte length disagrees with non-null value count")
     var nulls = h.num_values - present
@@ -261,9 +256,7 @@ def _decode_numeric_page_impl[
                 value = dictionary[Int(index)]
             else:
                 value = _plain_value[dtype](bytes, pos)
-                pos += 2 if dtype == DType.float16 else (
-                    8 if size_of[Scalar[dtype]]() == 8 else 4
-                )
+                pos += NumericLayout[dtype].plain_bytes
         pointer[unsafe_offset=output + i] = value
     if indexed:
         ids.finish()
@@ -272,9 +265,9 @@ def _decode_numeric_page_impl[
 
 def _delta_value[dtype: DType](bits: UInt64) raises -> Scalar[dtype]:
     """Apply the same physical-bit interpretation and narrowing as PLAIN."""
-    comptime if size_of[Scalar[dtype]]() == 8:
+    comptime if NumericLayout[dtype].native_bytes == 8:
         return bitcast[dtype](bits)
-    elif size_of[Scalar[dtype]]() == 4:
+    elif NumericLayout[dtype].native_bytes == 4:
         return bitcast[dtype](UInt32(bits))
     elif dtype.is_signed():
         var signed = bitcast[DType.int32](UInt32(bits))
@@ -299,7 +292,7 @@ def _decode_delta_page[
     mut bitmap: List[UInt8],
     output: Int,
 ) raises -> Int:
-    comptime if dtype == DType.float16 or dtype == DType.float32 or dtype == DType.float64:
+    comptime if not dtype.is_integral():
         raise Error("DELTA_BINARY_PACKED requires physical INT32 or INT64")
     else:
         if (
@@ -311,7 +304,7 @@ def _decode_delta_page[
             raise Error("Delta page exceeds output allocation")
         var framing = _flat_page_values(bytes, h, nullable, bitmap, output)
         var decoder = _DeltaDecoder[
-            64 if size_of[Scalar[dtype]]() == 8 else 32
+            64 if NumericLayout[dtype].native_bytes == 8 else 32
         ](bytes, framing[0], len(bytes), framing[1])
         var pointer = values.unsafe_ptr()
         for i in range(h.num_values):
@@ -377,9 +370,7 @@ def _plain_dictionary[
     """Validate byte length before allocation; return only initialized scalars.
     """
     _check_numeric[dtype]()
-    comptime width = 2 if dtype == DType.float16 else (
-        8 if size_of[Scalar[dtype]]() == 8 else 4
-    )
+    comptime width = NumericLayout[dtype].plain_bytes
     if count < 0 or count != len(bytes) // width or len(bytes) % width != 0:
         raise Error("Dictionary byte length disagrees with entry count")
     # Length is deliberately uninitialized. No readable Span, growth, or
@@ -391,9 +382,7 @@ def _plain_dictionary[
 
 def _check_dictionary_header[dtype: DType](h: PageHeader, limit: Int) raises:
     # Validate cardinality against physical bytes before decompression/allocation.
-    comptime width = 2 if dtype == DType.float16 else (
-        8 if size_of[Scalar[dtype]]() == 8 else 4
-    )
+    comptime width = NumericLayout[dtype].plain_bytes
     if h.encoding != Encoding.PLAIN and h.encoding != Encoding.PLAIN_DICTIONARY:
         raise Error("Dictionary entries require PLAIN encoding")
     if h.num_values < 0 or h.num_values > limit // width:
@@ -467,13 +456,16 @@ def _load_numeric_from_file[
         )
     var nullable = node.nullable()
     var rows64 = metadata.num_rows
-    if rows64 > Int64(max_output_bytes // size_of[Scalar[dtype]]()):
+    if rows64 > Int64(max_output_bytes // NumericLayout[dtype].native_bytes):
         raise Error("Column exceeds output budget")
     var rows = Int(rows64)
     var bitmap_bytes = 0
     if nullable:
         bitmap_bytes = rows // 8 + Int(rows % 8 != 0)
-    if bitmap_bytes > max_output_bytes - rows * size_of[Scalar[dtype]]():
+    if (
+        bitmap_bytes
+        > max_output_bytes - rows * NumericLayout[dtype].native_bytes
+    ):
         raise Error("Column validity exceeds output budget")
     for group in metadata.row_groups:
         validate_codec(group.columns[column_index].codec)

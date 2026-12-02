@@ -1,4 +1,5 @@
 """Shared numeric value storage with independent, immutable validity."""
+from ._numeric_layout import NUMERIC_DTYPES
 from numojo.core.ndarray import NDArray
 
 
@@ -83,16 +84,4 @@ struct NumericColumn[dtype: DType](Movable):
 
 
 def _check_numeric[dtype: DType]():
-    comptime assert (
-        dtype == DType.int8
-        or dtype == DType.uint8
-        or dtype == DType.int16
-        or dtype == DType.uint16
-        or dtype == DType.int32
-        or dtype == DType.uint32
-        or dtype == DType.int64
-        or dtype == DType.uint64
-        or dtype == DType.float16
-        or dtype == DType.float32
-        or dtype == DType.float64
-    ), "Unsupported numeric dtype"
+    comptime assert dtype in NUMERIC_DTYPES, "Unsupported numeric dtype"

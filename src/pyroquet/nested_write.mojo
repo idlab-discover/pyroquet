@@ -5,8 +5,8 @@ supplies only physical values. Pages end at parent-row boundaries (including V1)
 Format authority: parquet-format README Nested Encoding/Nulls/Data Pages,
 LogicalTypes Nested Types/LIST, thrift DataPageHeaderV2 and ColumnMetaData.
 """
-from std.sys import size_of
 from compact_protocol import CompactWriter, CompactType, CompactLimits
+from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
 from .schema import Schema, SchemaNode
 from .table import Column
 from .nested_table import NestedTable
@@ -75,28 +75,11 @@ def _nested_field(
     var physical = 0
     var width = 0
     var signed = False
-    comptime types = [
-        DType.int8,
-        DType.uint8,
-        DType.int16,
-        DType.uint16,
-        DType.int32,
-        DType.uint32,
-        DType.int64,
-        DType.uint64,
-        DType.float16,
-        DType.float32,
-        DType.float64,
-    ]
-    comptime for t in range(len(types)):
-        comptime dtype = types[t]
+    comptime for t in range(len(NUMERIC_DTYPES)):
+        comptime dtype = NUMERIC_DTYPES[t]
         if node.kind() == SchemaNode.numeric_kind[dtype]():
-            comptime floating = dtype == DType.float16 or dtype == DType.float32 or dtype == DType.float64
-            physical = (
-                7 if dtype
-                == DType.float16 else (4 if dtype == DType.float32 else 5)
-            ) if floating else (2 if size_of[Scalar[dtype]]() == 8 else 1)
-            width = 0 if floating else size_of[Scalar[dtype]]() * 8
+            physical = NumericLayout[dtype].physical_type
+            width = NumericLayout[dtype].integer_width
             signed = dtype.is_signed()
     if (
         node.kind() == SchemaNode.BINARY
@@ -113,7 +96,8 @@ def _nested_field(
         signed,
         node.nullable(),
         codec,
-        2 if node.kind() == SchemaNode.FLOAT16 else node.fixed_width(),
+        NumericLayout[DType.float16].plain_bytes if node.kind()
+        == SchemaNode.FLOAT16 else node.fixed_width(),
         node.kind() == SchemaNode.STRING,
         node.kind() == SchemaNode.ENUM,
         node.kind() == SchemaNode.FLOAT16,
@@ -129,21 +113,8 @@ def _nested_valid(column: Column, index: Int) raises -> Bool:
         return Bool(column.boolean().value(index))
     if SchemaNode.BINARY <= column.kind() <= SchemaNode.ENUM:
         return column.binary().is_valid(index)
-    comptime types = [
-        DType.int8,
-        DType.uint8,
-        DType.int16,
-        DType.uint16,
-        DType.int32,
-        DType.uint32,
-        DType.int64,
-        DType.uint64,
-        DType.float16,
-        DType.float32,
-        DType.float64,
-    ]
-    comptime for t in range(len(types)):
-        comptime dtype = types[t]
+    comptime for t in range(len(NUMERIC_DTYPES)):
+        comptime dtype = NUMERIC_DTYPES[t]
         if column.kind() == SchemaNode.numeric_kind[dtype]():
             return Bool(column.numeric[dtype]().value(index))
     raise Error("Unsupported nested leaf")
@@ -175,25 +146,10 @@ def _nested_value(
         for byte in value:
             bytes.append(byte)
     else:
-        comptime types = [
-            DType.int8,
-            DType.uint8,
-            DType.int16,
-            DType.uint16,
-            DType.int32,
-            DType.uint32,
-            DType.int64,
-            DType.uint64,
-            DType.float16,
-            DType.float32,
-            DType.float64,
-        ]
-        comptime for t in range(len(types)):
-            comptime dtype = types[t]
+        comptime for t in range(len(NUMERIC_DTYPES)):
+            comptime dtype = NUMERIC_DTYPES[t]
             if column.kind() == SchemaNode.numeric_kind[dtype]():
-                comptime width = 2 if dtype == DType.float16 else (
-                    8 if size_of[Scalar[dtype]]() == 8 else 4
-                )
+                comptime width = NumericLayout[dtype].plain_bytes
                 if width > limit - len(bytes):
                     raise Error("Nested values exceed page byte budget")
                 _append_plain[dtype](

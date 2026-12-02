@@ -5,6 +5,7 @@ of unselected fields. Only selected columns have their pages and values decoded;
 unselected unsupported types, encodings and codecs do not prevent projection.
 """
 from compact_protocol import CompactLimits
+from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
 from .format.footer import _read_footer_bytes_from_file
 from .format.metadata import parse_metadata, validate_file_ranges
 from .format.pages import PageLimits
@@ -12,7 +13,6 @@ from .numojo_io import _matches_numeric, _load_numeric_from_file
 from .schema import Schema, SchemaNode
 from .table import Table, Column
 from .binary_io import _binary_kind, _binary_overhead, _load_binary_from_file
-from std.sys import size_of
 
 
 def load_table(
@@ -64,31 +64,18 @@ def load_table(
         if selected == -1:
             raise Error("Top-level column not found: " + name)
         indices.append(selected)
-    comptime types = [
-        DType.int8,
-        DType.uint8,
-        DType.int16,
-        DType.uint16,
-        DType.int32,
-        DType.uint32,
-        DType.int64,
-        DType.uint64,
-        DType.float16,
-        DType.float32,
-        DType.float64,
-    ]
     var budget = max_output_bytes
     # Preflight fixed output storage; charge variable arenas as they materialize.
     for index in indices:
         var matched = False
-        comptime for t in range(len(types)):
-            comptime dtype = types[t]
+        comptime for t in range(len(NUMERIC_DTYPES)):
+            comptime dtype = NUMERIC_DTYPES[t]
             if (
                 _matches_numeric[dtype](metadata.schema[index])
                 and metadata.schema[index].max_repetition_level == 0
             ):
                 matched = True
-                comptime width = size_of[Scalar[dtype]]()
+                comptime width = NumericLayout[dtype].native_bytes
                 if metadata.num_rows > Int64(budget // width):
                     raise Error("Table exceeds aggregate output budget")
                 var rows = Int(metadata.num_rows)
@@ -135,8 +122,8 @@ def load_table(
                 budget -= column._binary_storage().byte_size()
             columns.append(column^)
             continue
-        comptime for t in range(len(types)):
-            comptime dtype = types[t]
+        comptime for t in range(len(NUMERIC_DTYPES)):
+            comptime dtype = NUMERIC_DTYPES[t]
             if _matches_numeric[dtype](metadata.schema[index]):
                 nodes.append(
                     SchemaNode(
