@@ -115,6 +115,5 @@ def encode_plain_binary(
             var width = UInt32(len(bytes))
             for j in range(4):
                 result.append(UInt8((width >> UInt32(j * 8)) & 255))
-        for byte in bytes:
-            result.append(byte)
+        result.extend(bytes)
     return result^

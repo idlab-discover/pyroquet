@@ -2,7 +2,12 @@
 from .table import Column
 from .schema import SchemaNode
 from .io import NewFile
-from .format.page_write import NumericWriteOptions, _append_u32, _write_page
+from .format.page_write import (
+    NumericWriteOptions,
+    _append_present_groups,
+    _append_u32,
+    _write_page,
+)
 from .format.flat_writer import _WrittenGroup
 from .format.binary_values import encode_plain_binary
 from .format.boolean_values import encode_plain_boolean
@@ -58,23 +63,28 @@ def _binary_page(
             levels.append(UInt8(header & 127) | 128)
             header >>= 7
         levels.append(UInt8(header))
-        for g in range(groups):
-            var packed = UInt8(0)
-            for bit in range(8):
-                var index = g * 8 + bit
-                if index < count:
-                    var valid: Bool
-                    if column.kind() == SchemaNode.BOOLEAN:
-                        valid = Bool(column.boolean().value(start + index))
-                    elif column.kind() == SchemaNode.ENUM:
-                        valid = column.enumeration().is_valid(start + index)
-                    else:
-                        valid = column._binary_storage().is_valid(start + index)
-                    if valid:
-                        packed |= UInt8(1) << UInt8(bit)
-                    else:
-                        nulls += 1
-            levels.append(packed)
+        if column.null_count() == 0:
+            _append_present_groups(levels, count)
+        else:
+            for g in range(groups):
+                var packed = UInt8(0)
+                for bit in range(8):
+                    var index = g * 8 + bit
+                    if index < count:
+                        var valid: Bool
+                        if column.kind() == SchemaNode.BOOLEAN:
+                            valid = Bool(column.boolean().value(start + index))
+                        elif column.kind() == SchemaNode.ENUM:
+                            valid = column.enumeration().is_valid(start + index)
+                        else:
+                            valid = column._binary_storage().is_valid(
+                                start + index
+                            )
+                        if valid:
+                            packed |= UInt8(1) << UInt8(bit)
+                        else:
+                            nulls += 1
+                levels.append(packed)
     var body = List[UInt8]()
     if nullable and page_version == 1:
         _append_u32(body, UInt32(len(levels)))
