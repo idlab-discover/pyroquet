@@ -107,6 +107,13 @@ def _typed_cases[dtype: DType]() raises:
             _packed(65, invalid=position), 2, expected, dictionary, True
         )
     _check[dtype](_packed(65, 32, 2, 64), 32, expected, dictionary, True)
+    # At width eight, accept 0xff in padding but reject it in any live
+    # vector lane or the scalar tail, including beyond the first batch.
+    _check[dtype](_packed(65, 8), 8, expected, dictionary)
+    for position in boundaries:
+        _check[dtype](
+            _packed(65, 8, invalid=position), 8, expected, dictionary, True
+        )
 
     var singleton: List[Scalar[dtype]] = [Scalar[dtype](11)]
     expected = _ids(65, 1)

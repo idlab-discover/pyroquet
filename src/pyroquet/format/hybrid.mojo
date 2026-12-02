@@ -203,16 +203,30 @@ struct _HybridDecoder(Movable):
         if self._packed:
             count = min(count, min(len(destination), 64))
             var written = 0
-            if (
-                Endian.native() == .little
-                and count >= 8
-                and self._run_left % 8 == 0
-            ):
-                comptime for width in range(14, 19):
-                    if self._width == width:
-                        written = self._packed_groups[width](
-                            data, destination, count
+            if count >= 8 and self._run_left % 8 == 0:
+                if self._width == 8:
+                    # Each remaining ID takes one byte. Recover the logical
+                    # cursor even if a scalar read prefetched into the reservoir.
+                    var offset = self._pos - self._run_left
+                    while count - written >= 8:
+                        var octets = (
+                            data.unsafe_ptr()
+                            .unsafe_offset(offset + written)
+                            .unsafe_load[width=8, alignment=1]()
                         )
+                        destination.unsafe_ptr().unsafe_offset(written).unsafe_store(
+                            octets.cast[DType.uint32]()
+                        )
+                        written += 8
+                    self._byte_pos = offset + written
+                    self._buffer = 0
+                    self._bits = 0
+                elif Endian.native() == .little:
+                    comptime for width in range(14, 19):
+                        if self._width == width:
+                            written = self._packed_groups[width](
+                                data, destination, count
+                            )
             while written < count:
                 destination[written] = self._packed_value(data)
                 written += 1
