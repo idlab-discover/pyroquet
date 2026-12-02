@@ -34,6 +34,12 @@ CASES = {
 def main() raises:
     print(escape()[unsafe_offset=0])
 '''),
+    "escape_schema_node": (False, '''def escape() raises -> ref[ImmStaticOrigin] SchemaNode:
+    var owner = Schema([SchemaNode("root", SchemaNode.GROUP, -1)])
+    return owner._node_ref(0)
+def main() raises:
+    print(escape().kind())
+'''),
     "escape_column": (False, '''def escape() raises -> ref[ImmStaticOrigin] NumericColumn[DType.uint64]:
     var t = table()
     return t.column(0).numeric[DType.uint64]()

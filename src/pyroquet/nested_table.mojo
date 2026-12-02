@@ -135,10 +135,10 @@ struct NestedTable(Movable):
         var leaf_count = 0
         var structure_count = 0
         for i in range(1, len(schema)):
-            var node = schema.node(i)
+            ref node = schema._node_ref(i)
             var parent = node.parent()
             var count = sizes[parent]
-            if parent and schema.node(parent).kind() == SchemaNode.LIST:
+            if parent and schema._node_ref(parent).kind() == SchemaNode.LIST:
                 if node.name() != "element":
                     raise Error("Logical LIST child must be named element")
                 count = structures[si[parent]].child_count()
@@ -173,12 +173,15 @@ struct NestedTable(Movable):
                     != node.fixed_width()
                 ):
                     raise Error("Nested fixed binary width mismatch")
+            var parent_is_struct = parent != 0 and (
+                schema._node_ref(parent).kind() == SchemaNode.GROUP
+            )
             for row in range(count):
                 var present = structures[si[i]].is_valid(
                     row
                 ) if group else _column_valid(leaves[li[i]], row)
                 var parent_present = True
-                if parent and schema.node(parent).kind() == SchemaNode.GROUP:
+                if parent_is_struct:
                     parent_present = structures[si[parent]].is_valid(row)
                 if not parent_present and present:
                     raise Error("Present nested child under absent STRUCT")

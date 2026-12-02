@@ -44,6 +44,26 @@ def test_schema_hierarchy_and_literal_dots() raises:
         )
 
 
+def _owned_field() raises -> SchemaNode:
+    var owner = Schema([
+        SchemaNode("root", SchemaNode.GROUP, -1),
+        SchemaNode("long field name beyond inline string capacity", SchemaNode.INT32, 0),
+    ])
+    ref field = owner._node_ref(1)
+    assert_equal(field.name(), owner.node(1).name())
+    assert_equal(field.kind(), SchemaNode.INT32)
+    with assert_raises():
+        _ = owner._node_ref(-1)
+    with assert_raises():
+        _ = owner._node_ref(len(owner))
+    return owner.node(1)
+
+
+def test_schema_node_ownership() raises:
+    var field = _owned_field()
+    assert_equal(field.name(), "long field name beyond inline string capacity")
+
+
 def test_invalid_schema() raises:
     with assert_raises():
         _ = Schema(List[SchemaNode]())

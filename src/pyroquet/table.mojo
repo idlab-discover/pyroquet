@@ -213,7 +213,7 @@ struct Table(Movable):
         if len(schema) - 1 != len(columns):
             raise Error("Table columns do not match flat schema")
         for i in range(len(columns)):
-            var field = schema.node(i + 1)
+            ref field = schema._node_ref(i + 1)
             if field.parent() != 0 or field.kind() == SchemaNode.GROUP:
                 raise Error(
                     "Only flat primitive materialization is implemented"

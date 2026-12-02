@@ -207,7 +207,7 @@ def _ancestry(schema: Schema, leaf: Int) raises -> List[Int]:
     var current = leaf
     while current:
         reversed.append(current)
-        current = schema.node(current).parent()
+        current = schema._node_ref(current).parent()
     var result = List[Int](capacity=len(reversed))
     for i in range(len(reversed)):
         result.append(reversed[len(reversed) - i - 1])
@@ -226,14 +226,20 @@ def _nested_chunk(
     mut offset: Int64,
 ) raises -> _WrittenGroup:
     var path = _ancestry(schema, leaf)
+    var optional_ancestors = List[Int](capacity=len(path) - 1)
+    var leaf_nullable = schema._node_ref(leaf).nullable()
     var maximum = 0
     var list_node = -1
     for index in path:
-        var node = schema.node(index)
-        maximum += Int(node.nullable())
+        ref node = schema._node_ref(index)
+        if node.nullable():
+            maximum += 1
+            if index != leaf:
+                optional_ancestors.append(index)
         if node.kind() == SchemaNode.LIST:
             list_node = index
             maximum += 1
+    ref column = table.leaf(leaf_index)
     var group_offset = offset
     var raw = Int64(0)
     var entries = Int64(0)
@@ -253,12 +259,12 @@ def _nested_chunk(
                 raise Error("Nested page exceeds i32 value count")
             var definition = 0
             var absent = False
-            for depth in range(len(path) - 1):
-                var index = path[depth]
+            # Required descendants are present whenever their parent is.
+            for index in optional_ancestors:
                 if not table.structure(index).is_valid(row):
                     absent = True
                     break
-                definition += Int(schema.node(index).nullable())
+                definition += 1
             var first = row
             var end = row + 1
             if list_node >= 0:
@@ -280,13 +286,13 @@ def _nested_chunk(
                     )
                 for index in range(first, end):
                     repetitions.append(Int(index != first))
-                    var valid = _nested_valid(table.leaf(leaf_index), index)
+                    var valid = not leaf_nullable or _nested_valid(column, index)
                     definitions.append(
-                        definition + Int(valid and schema.node(leaf).nullable())
+                        definition + Int(valid and leaf_nullable)
                     )
                     if valid:
                         _nested_value(
-                            table.leaf(leaf_index),
+                            column,
                             index,
                             values,
                             present,
@@ -346,16 +352,16 @@ def _nested_chunk(
 def _schema_children(schema: Schema, parent: Int) raises -> Int:
     var count = 0
     for i in range(1, len(schema)):
-        count += Int(schema.node(i).parent() == parent)
+        count += Int(schema._node_ref(i).parent() == parent)
     return count
 
 
 def _emit_nested_schema(
     mut writer: CompactWriter, schema: Schema, index: Int
 ) raises:
-    var node = schema.node(index)
+    ref node = schema._node_ref(index)
     if node.kind() != SchemaNode.GROUP and node.kind() != SchemaNode.LIST:
-        var element = schema.node(node.parent()).kind() == SchemaNode.LIST
+        var element = schema._node_ref(node.parent()).kind() == SchemaNode.LIST
         _write_schema_field(writer, _nested_field(node, 0, element))
         return
     writer.begin_struct()
@@ -379,13 +385,13 @@ def _emit_nested_schema(
         _i32(writer, 5, 1)
         writer.end_struct()
     for child in range(index + 1, len(schema)):
-        if schema.node(child).parent() == index:
+        if schema._node_ref(child).parent() == index:
             _emit_nested_schema(writer, schema, child)
 
 
 def _leaf_order(schema: Schema, parent: Int, mut leaves: List[Int]) raises:
     for child in range(parent + 1, len(schema)):
-        var node = schema.node(child)
+        ref node = schema._node_ref(child)
         if node.parent() == parent:
             if (
                 node.kind() == SchemaNode.GROUP
@@ -411,7 +417,7 @@ def _nested_footer(
     _i32(writer, 1, 1)
     var nodes = len(schema)
     for i in range(1, len(schema)):
-        nodes += Int(schema.node(i).kind() == SchemaNode.LIST)
+        nodes += Int(schema._node_ref(i).kind() == SchemaNode.LIST)
     writer.write_field(2, CompactType.LIST)
     writer.write_collection(CompactType.STRUCT, nodes)
     _emit_nested_schema(writer, schema, 0)
@@ -428,13 +434,13 @@ def _nested_footer(
         for c in range(len(leaves)):
             var chunk = chunks[g * len(leaves) + c]
             var field = _nested_field(
-                schema.node(leaves[c]), settings[c].codec, False
+                schema._node_ref(leaves[c]), settings[c].codec, False
             )
             var path = _ancestry(schema, leaves[c])
             var path_size = len(path)
             var has_levels = False
             for i in path:
-                var node = schema.node(i)
+                ref node = schema._node_ref(i)
                 has_levels = (
                     has_levels
                     or node.nullable()
@@ -454,9 +460,9 @@ def _nested_footer(
             writer.write_field(3, CompactType.LIST)
             writer.write_collection(CompactType.BINARY, path_size)
             for i in path:
-                var node = schema.node(i)
+                ref node = schema._node_ref(i)
                 writer.write_string(
-                    "element" if schema.node(node.parent()).kind()
+                    "element" if schema._node_ref(node.parent()).kind()
                     == SchemaNode.LIST else node.name()
                 )
                 if node.kind() == SchemaNode.LIST:
@@ -525,7 +531,7 @@ def save_nested_table(
     for leaf in leaves:
         var index = 0
         for i in range(1, leaf):
-            var kind = schema.node(i).kind()
+            var kind = schema._node_ref(i).kind()
             index += Int(kind != SchemaNode.GROUP and kind != SchemaNode.LIST)
         indices.append(index)
         var choice = ColumnWriteOptions()

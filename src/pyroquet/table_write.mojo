@@ -96,7 +96,7 @@ def save_table(
         var setting = ColumnWriteOptions()
         if len(column_options) != 0:
             setting = column_options[c]
-        var node = schema.node(c + 1)
+        ref node = schema._node_ref(c + 1)
         var numeric_options = NumericWriteOptions(
             nullable=node.nullable(),
             page_rows=setting.page_rows,
