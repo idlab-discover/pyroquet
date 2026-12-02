@@ -82,6 +82,13 @@ def _append_u32(mut bytes: List[UInt8], value: UInt32):
         bytes.append(UInt8(value >> UInt32(j * 8)))
 
 
+def _append_present_groups(mut bytes: List[UInt8], count: Int):
+    """Append one-bit packed definition levels with zeroed tail padding."""
+    bytes.resize(len(bytes) + count // 8, fill=255)
+    if count % 8:
+        bytes.append((UInt8(1) << UInt8(count % 8)) - 1)
+
+
 def _write_page(
     mut file: NewFile,
     var bytes: List[UInt8],

@@ -1,10 +1,16 @@
 """Write a borrowed numeric column as bounded PLAIN V1/V2 pages."""
 from std.memory import bitcast
 from std.sys import size_of
+from std.sys.info import Endian
 from .io import NewFile
 from .numeric_column import NumericColumn, _check_numeric
 from .format.flat_writer import _WrittenGroup, _numeric_footer
-from .format.page_write import NumericWriteOptions, _append_u32, _write_page
+from .format.page_write import (
+    NumericWriteOptions,
+    _append_present_groups,
+    _append_u32,
+    _write_page,
+)
 
 
 def _append_plain[dtype: DType](mut bytes: List[UInt8], value: Scalar[dtype]):
@@ -66,18 +72,29 @@ def _numeric_page[
             bytes.append(UInt8(header & 127) | 128)
             header >>= 7
         bytes.append(UInt8(header))
-        for group in range(groups):
-            var packed = UInt8(0)
-            for j in range(8):
-                var index = group * 8 + j
-                if index < count:
-                    var row = start + index
-                    if len(validity) == 0 or (
-                        validity[row // 8] & (UInt8(1) << UInt8(row % 8))
-                    ):
-                        packed |= UInt8(1) << UInt8(j)
-            bytes.append(packed)
+        if column.null_count() == 0:
+            _append_present_groups(bytes, count)
+        else:
+            for group in range(groups):
+                var packed = UInt8(0)
+                for j in range(8):
+                    var index = group * 8 + j
+                    if index < count:
+                        var row = start + index
+                        if validity[row // 8] & (UInt8(1) << UInt8(row % 8)):
+                            packed |= UInt8(1) << UInt8(j)
+                bytes.append(packed)
     var values = column.values().unsafe_ptr()
+    comptime if width == size_of[Scalar[dtype]]() and Endian.native() == .little:
+        if column.null_count() == 0:
+            # NumericColumn guarantees unit stride and the page range is checked.
+            bytes.extend(
+                Span(
+                    unsafe_ptr=values.unsafe_offset(start).unsafe_bitcast[UInt8](),
+                    length=count * width,
+                )
+            )
+            return bytes^
     for i in range(count):
         var row = start + i
         if len(validity) == 0 or (

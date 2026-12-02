@@ -47,6 +47,39 @@ def test_borrowed_numeric_bits_and_validity() raises:
         assert_equal(len(pages), 3)
 
 
+def test_all_present_pages_from_offset_view() raises:
+    with TestDirectory() as directory:
+        var storage = empty[DType.float32]([22])
+        for i in range(22):
+            # Distinct NaN payloads make a misplaced or converted value visible.
+            storage.store(i, bitcast[DType.float32](UInt32(0x7F800001 + i)))
+        storage.store(10, bitcast[DType.float32](UInt32(0x80000000)))
+        var shape = storage.shape.copy()
+        shape[0] = 18
+        var view = storage.view_with_layout(shape, storage.strides, 2)
+        var column = NumericColumn[DType.float32](
+            view^, [UInt8(255), UInt8(255), UInt8(3)], "x", 0
+        )
+        var target = directory + "/offset.parquet"
+        save_numeric(
+            target,
+            column,
+            NumericWriteOptions(page_rows=9, row_group_rows=11, page_version=2),
+        )
+        var result = load_numeric[DType.float32](target, "x")
+        assert_equal(result.size(), 18)
+        for i in range(18):
+            assert_equal(
+                bitcast[DType.uint32](result.value(i).value()),
+                bitcast[DType.uint32](storage.load(i + 2)),
+            )
+        # V2 definition levels precede values. The ninth row occupies one bit.
+        var pages = inspect_column_pages(target, 0, 0)
+        var file = open(target, "r")
+        _ = file.seek(Int(pages[0].payload_offset))
+        assert_equal(file.read_bytes(3), [UInt8(5), UInt8(255), UInt8(1)])
+
+
 def test_writer_failure_cleans_staging() raises:
     with TestDirectory() as directory:
         var values = empty[DType.int16]([3])
