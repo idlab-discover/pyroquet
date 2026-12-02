@@ -78,8 +78,9 @@ def _binary_page(
     var body = List[UInt8]()
     if nullable and page_version == 1:
         _append_u32(body, UInt32(len(levels)))
-    for byte in levels:
-        body.append(byte)
+        body.extend(Span(levels))
+    else:
+        body = levels^
     level_bytes = len(body)
     if level_bytes > max_bytes:
         raise Error("Binary page levels exceed byte budget")
@@ -96,9 +97,7 @@ def _binary_page(
         values = encode_plain_binary(
             column._binary_storage(), start, count, max_bytes - level_bytes
         )
-    body.reserve(level_bytes + len(values))
-    for byte in values:
-        body.append(byte)
+    body.extend(Span(values))
     return body^
 
 

@@ -71,9 +71,12 @@ struct NewFile(Movable):
     def write_all(mut self, data: List[UInt8]) raises:
         """Write a complete byte buffer; propagate short-write and I/O errors.
         """
+        self.write_all(Span(data))
+
+    def write_all(mut self, data: Span[UInt8, _]) raises:
         if self._finished:
             raise Error("cannot write after publication")
-        self._file.write_all(data[:])
+        self._file.write_all(data)
 
     def finish(mut self) raises:
         """Close the staged file and atomically create the destination name."""

@@ -137,10 +137,7 @@ def _write_page(
     file.write_all(header)
     if is_compressed:
         if options.page_version == 2 and level_bytes != 0:
-            var levels = List[UInt8](capacity=level_bytes)
-            for i in range(level_bytes):
-                levels.append(bytes[i])
-            file.write_all(levels)
+            file.write_all(Span(bytes)[:level_bytes])
         file.write_all(compressed)
     else:
         file.write_all(bytes)

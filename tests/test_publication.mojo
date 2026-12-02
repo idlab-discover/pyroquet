@@ -29,7 +29,8 @@ def test_publish_complete_bytes() raises:
         var target = directory + "/result"
         var output = NewFile(target)
         output.write_all([UInt8(1), 2])
-        output.write_all([UInt8(3), 4])
+        var source: List[UInt8] = [99, 3, 4, 99]
+        output.write_all(Span(source)[1:3])
         assert_false(exists(target))
         output.finish()
         assert_true(exists(target))

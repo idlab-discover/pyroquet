@@ -315,15 +315,12 @@ def _nested_chunk(
         if list_node >= 0:
             if setting.page_version == 1:
                 _append_u32(bytes, UInt32(repetition_bytes))
-            for byte in repetitions.data:
-                bytes.append(byte)
+            bytes.extend(Span(repetitions.data))
         if maximum:
             if setting.page_version == 1:
                 _append_u32(bytes, UInt32(definition_bytes))
-            for byte in definitions.data:
-                bytes.append(byte)
-        for byte in values:
-            bytes.append(byte)
+            bytes.extend(Span(definitions.data))
+        bytes.extend(Span(values))
         var page_raw = _write_page(
             file,
             bytes^,
