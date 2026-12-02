@@ -109,8 +109,8 @@ def _typed_cases[dtype: DType]() raises:
     _check[dtype](_packed(65, 32, 2, 64), 32, expected, dictionary, True)
     # All-ones padding is legal, but an out-of-range live ID must fail in
     # either a vector group or the scalar tail beyond the first batch.
-    var aligned_widths: List[Int] = [8, 16]
-    for width in aligned_widths:
+    var widths: List[Int] = [3, 8, 16]
+    for width in widths:
         _check[dtype](_packed(65, width), width, expected, dictionary)
         for position in boundaries:
             _check[dtype](
@@ -123,6 +123,8 @@ def _typed_cases[dtype: DType]() raises:
 
     var singleton: List[Scalar[dtype]] = [Scalar[dtype](11)]
     expected = _ids(65, 1)
+    _check[dtype](_packed(65, 1, 1), 1, expected, singleton)
+    _check[dtype](_packed(65, 1, 1, 7), 1, expected, singleton, True)
     _check[dtype](_packed(65, 2, 1), 2, expected, singleton)
     _check[dtype](_packed(65, 0, 1), 0, expected, singleton)
     var empty_dictionary = List[Scalar[dtype]]()

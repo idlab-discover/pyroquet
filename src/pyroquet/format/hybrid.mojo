@@ -146,61 +146,53 @@ struct _HybridDecoder(Movable):
         self._left -= 1
         return value
 
-    def _whole_byte_groups[
-        dtype: DType, O: MutOrigin
-    ](
-        mut self, data: List[UInt8], destination: Span[UInt32, O], count: Int
-    ) -> Int:
-        comptime assert dtype == DType.uint8 or dtype == DType.uint16
-        comptime bytes_per_id = 1 if dtype == DType.uint8 else 2
-        # The validated run includes final padding. Reconstruct the logical
-        # position before discarding bytes prefetched by a scalar read.
-        var offset = self._pos - self._run_left * bytes_per_id
-        var written = 0
-        while count - written >= 8:
-            var ids = (
-                data.unsafe_ptr()
-                .unsafe_offset(offset)
-                .unsafe_bitcast[Scalar[dtype]]()
-                .unsafe_load[width=8, alignment=1]()
-            )
-            destination.unsafe_ptr().unsafe_offset(written).unsafe_store(
-                ids.cast[DType.uint32]()
-            )
-            offset += 8 * bytes_per_id
-            written += 8
-        self._byte_pos = offset
-        self._buffer = 0
-        self._bits = 0
-        return written
-
     def _packed_groups[
         width: Int, O: MutOrigin
     ](
         mut self, data: List[UInt8], destination: Span[UInt32, O], count: Int
     ) -> Int:
-        comptime assert 14 <= width <= 18
+        comptime assert width == 1 or width == 3 or width == 8 or 14 <= width <= 18
         # Called only at an eight-value group boundary. Reconstruct the logical
         # cursor, discarding any reservoir prefetch from a preceding scalar call.
         var offset = self._pos - (self._run_left // 8) * width
         var written = 0
-        # The last lane's unaligned word must fit this run, including lookahead.
-        while (
-            count - written >= 8 and self._pos - offset >= (7 * width) // 8 + 4
-        ):
-            var lanes = SIMD[DType.uint32, 8]()
-            var shifts = SIMD[DType.uint32, 8]()
-            comptime for lane in range(8):
-                lanes[lane] = (
+        # Exact byte-lane and sub-byte loads fit one group. For the other
+        # widths the last lane's unaligned UInt32 load needs extra lookahead.
+        comptime byte_lanes = width == 8 or width == 16
+        comptime required = (
+            width if byte_lanes or width <= 3 else (7 * width) // 8 + 4
+        )
+        while count - written >= 8 and self._pos - offset >= required:
+            var ids = SIMD[DType.uint32, 8]()
+            comptime if byte_lanes:
+                comptime dtype = DType.uint8 if width == 8 else DType.uint16
+                ids = (
                     data.unsafe_ptr()
-                    .unsafe_offset(offset + lane * width // 8)
-                    .unsafe_bitcast[UInt32]()
-                    .unsafe_load[alignment=1]()
+                    .unsafe_offset(offset)
+                    .unsafe_bitcast[Scalar[dtype]]()
+                    .unsafe_load[width=8, alignment=1]()
+                    .cast[DType.uint32]()
                 )
-                shifts[lane] = UInt32(lane * width % 8)
-            destination.unsafe_ptr().unsafe_offset(written).unsafe_store(
-                (lanes >> shifts) & UInt32((1 << width) - 1)
-            )
+            else:
+                var shifts = SIMD[DType.uint32, 8]()
+                comptime if width <= 3:
+                    var group = UInt32(0)
+                    comptime for byte in range(width):
+                        group |= UInt32(data[offset + byte]) << UInt32(8 * byte)
+                    ids = group
+                    comptime for lane in range(8):
+                        shifts[lane] = UInt32(lane * width)
+                else:
+                    comptime for lane in range(8):
+                        ids[lane] = (
+                            data.unsafe_ptr()
+                            .unsafe_offset(offset + lane * width // 8)
+                            .unsafe_bitcast[UInt32]()
+                            .unsafe_load[alignment=1]()
+                        )
+                        shifts[lane] = UInt32(lane * width % 8)
+                ids = (ids >> shifts) & UInt32((1 << width) - 1)
+            destination.unsafe_ptr().unsafe_offset(written).unsafe_store(ids)
             offset += width
             written += 8
         # The fallback and the next scalar call resume at the exact next bit.
@@ -232,17 +224,11 @@ struct _HybridDecoder(Movable):
             count = min(count, min(len(destination), 64))
             var written = 0
             if count >= 8 and self._run_left % 8 == 0:
-                if self._width == 8:
-                    written = self._whole_byte_groups[DType.uint8](
-                        data, destination, count
-                    )
-                elif self._width == 16 and Endian.native() == .little:
-                    written = self._whole_byte_groups[DType.uint16](
-                        data, destination, count
-                    )
-                elif Endian.native() == .little:
-                    comptime for width in range(14, 19):
-                        if width != 16 and self._width == width:
+                comptime widths = [1, 3, 8, 14, 15, 16, 17, 18]
+                comptime for i in range(len(widths)):
+                    comptime width = widths[i]
+                    comptime if width <= 8 or Endian.native() == .little:
+                        if self._width == width:
                             written = self._packed_groups[width](
                                 data, destination, count
                             )
