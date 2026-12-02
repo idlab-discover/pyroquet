@@ -86,7 +86,13 @@ def run():
         report['fixtures'].append(dict(path=str(path.relative_to(ROOT)),
             sha256=hashlib.sha256(path.read_bytes()).hexdigest(), schema=str(schema),
             expected_rows=repr(rows), pages=pages, oracles=checks))
-    assert len(report['fixtures']) == 14
+    expected_files = {
+        *(f'nested-write-v{v}-c{c}.parquet' for v in (1, 2) for c in (0, 1, 2, 6)),
+        *(f'nested-write-all-v{v}.parquet' for v in (1, 2)),
+        *(f'nested-write-required-{n}.parquet' for n in range(4)),
+        'nested-write-struct.parquet', 'nested-write-long.parquet',
+    }
+    assert {Path(f['path']).name for f in report['fixtures']} == expected_files
     out = ROOT / 'build/nested-writer-evidence.json'
     out.write_text(json.dumps(report, indent=2) + '\n')
     print(f'{len(report["fixtures"])} files: PyArrow + DuckDB exact values/schema checks complete; Fastparquet statuses recorded in {out}')
