@@ -182,27 +182,25 @@ struct CompactReader(Movable):
         )
         return Int(size)
 
-    def _bytes(mut self, size: Int) raises -> List[UInt8]:
-        self._require(size <= self.remaining(), "truncated payload")
-        var result = List[UInt8]()
-        result.reserve(size)
-        for i in range(size):
-            result.append(self._data[self._pos + i])
-        self._pos += size
-        return result^
+    def _take_bytes(
+        mut self, size: Int
+    ) raises -> Span[UInt8, ImmOrigin(origin_of(self._data))]:
+        var start = self._pos
+        self._advance(size)
+        return Span(self._data)[start : self._pos]
 
     def read_binary(mut self) raises -> List[UInt8]:
         var size = self._length(self._limits.max_binary_bytes)
-        return self._bytes(size)
+        return List[UInt8](self._take_bytes(size))
 
     def read_string(mut self) raises -> String:
-        var bytes = self.read_binary()
-        return String(from_utf8=Span(bytes))
+        var size = self._length(self._limits.max_binary_bytes)
+        return String(from_utf8=self._take_bytes(size))
 
     def read_uuid(mut self) raises -> List[UInt8]:
         """Return 16 bytes in standard UUID network order, without reinterpretation.
         """
-        return self._bytes(16)
+        return List[UInt8](self._take_bytes(16))
 
     def begin_struct(mut self) raises:
         self._require(

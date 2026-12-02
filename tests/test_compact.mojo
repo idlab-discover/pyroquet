@@ -185,6 +185,25 @@ def test_double_bit_identity_and_utf8() raises:
         _ = bad.read_string()
 
 
+def test_owned_string_and_binary_boundaries() raises:
+    var reader = CompactReader([0, 3, 206, 188, 0, 1, 255])
+    assert_equal(reader.read_string(), "")
+    var text = reader.read_string()
+    var raw = reader.read_binary()
+    reader.finish()
+    assert_equal(text, "μ\0")
+    assert_equal(raw, [UInt8(255)])
+
+    with assert_raises():
+        var truncated = CompactReader([2, 65])
+        _ = truncated.read_string()
+    with assert_raises():
+        var limited = CompactReader(
+            [2, 65, 66], CompactLimits(max_binary_bytes=1)
+        )
+        _ = limited.read_string()
+
+
 def test_collections_maps_and_boolean_context() raises:
     # Fastparquet's legacy empty-list header, also accepted by Apache Thrift.
     skip_struct([0x19, 0, 0])
