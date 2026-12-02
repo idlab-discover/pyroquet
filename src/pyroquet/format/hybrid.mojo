@@ -146,6 +146,34 @@ struct _HybridDecoder(Movable):
         self._left -= 1
         return value
 
+    def _whole_byte_groups[
+        dtype: DType, O: MutOrigin
+    ](
+        mut self, data: List[UInt8], destination: Span[UInt32, O], count: Int
+    ) -> Int:
+        comptime assert dtype == DType.uint8 or dtype == DType.uint16
+        comptime bytes_per_id = 1 if dtype == DType.uint8 else 2
+        # The validated run includes final padding. Reconstruct the logical
+        # position before discarding bytes prefetched by a scalar read.
+        var offset = self._pos - self._run_left * bytes_per_id
+        var written = 0
+        while count - written >= 8:
+            var ids = (
+                data.unsafe_ptr()
+                .unsafe_offset(offset)
+                .unsafe_bitcast[Scalar[dtype]]()
+                .unsafe_load[width=8, alignment=1]()
+            )
+            destination.unsafe_ptr().unsafe_offset(written).unsafe_store(
+                ids.cast[DType.uint32]()
+            )
+            offset += 8 * bytes_per_id
+            written += 8
+        self._byte_pos = offset
+        self._buffer = 0
+        self._bits = 0
+        return written
+
     def _packed_groups[
         width: Int, O: MutOrigin
     ](
@@ -205,25 +233,16 @@ struct _HybridDecoder(Movable):
             var written = 0
             if count >= 8 and self._run_left % 8 == 0:
                 if self._width == 8:
-                    # Each remaining ID takes one byte. Recover the logical
-                    # cursor even if a scalar read prefetched into the reservoir.
-                    var offset = self._pos - self._run_left
-                    while count - written >= 8:
-                        var octets = (
-                            data.unsafe_ptr()
-                            .unsafe_offset(offset + written)
-                            .unsafe_load[width=8, alignment=1]()
-                        )
-                        destination.unsafe_ptr().unsafe_offset(written).unsafe_store(
-                            octets.cast[DType.uint32]()
-                        )
-                        written += 8
-                    self._byte_pos = offset + written
-                    self._buffer = 0
-                    self._bits = 0
+                    written = self._whole_byte_groups[DType.uint8](
+                        data, destination, count
+                    )
+                elif self._width == 16 and Endian.native() == .little:
+                    written = self._whole_byte_groups[DType.uint16](
+                        data, destination, count
+                    )
                 elif Endian.native() == .little:
                     comptime for width in range(14, 19):
-                        if self._width == width:
+                        if width != 16 and self._width == width:
                             written = self._packed_groups[width](
                                 data, destination, count
                             )
