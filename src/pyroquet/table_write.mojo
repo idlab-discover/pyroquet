@@ -76,8 +76,9 @@ def save_table(
     )
     if group_count > options.max_column_chunks // columns:
         raise Error("Output exceeds aggregate column-chunk limit")
-    var schema = table.schema()
-    var fields = List[_WrittenField](capacity=columns)
+    ref schema = table._schema
+    comptime Field = _WrittenField[origin_of(schema._node_ref(0)._name)]
+    var fields = List[Field](capacity=columns)
     var configured = List[NumericWriteOptions](capacity=columns)
     for c in range(columns):
         var setting = ColumnWriteOptions()
@@ -94,8 +95,7 @@ def save_table(
             page_version=setting.page_version,
             codec=setting.codec,
         )
-        var name = node.name()
-        if name.byte_length() == 0:
+        if node._name.byte_length() == 0:
             raise Error("Output column name must be nonempty")
         comptime for t in range(len(NUMERIC_DTYPES)):
             comptime dtype = NUMERIC_DTYPES[t]
@@ -105,8 +105,8 @@ def save_table(
                     width, rows, table.column(c).null_count()
                 )
                 fields.append(
-                    _WrittenField(
-                        name.copy(),
+                    Field(
+                        Pointer(to=node._name),
                         NumericLayout[dtype].physical_type,
                         NumericLayout[dtype].integer_width,
                         dtype.is_signed(),
@@ -122,8 +122,8 @@ def save_table(
                 7 if node.kind() == SchemaNode.FIXED_BINARY else 6
             )
             fields.append(
-                _WrittenField(
-                    name.copy(),
+                Field(
+                    Pointer(to=node._name),
                     physical,
                     0,
                     False,

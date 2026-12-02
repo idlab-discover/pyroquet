@@ -70,8 +70,8 @@ struct _LevelRuns(Movable):
 
 
 def _nested_field(
-    node: SchemaNode, codec: Int, element: Bool
-) raises -> _WrittenField:
+    node: SchemaNode, codec: Int
+) raises -> _WrittenField[origin_of(node._name)]:
     var physical = 0
     var width = 0
     var signed = False
@@ -90,7 +90,7 @@ def _nested_field(
     elif node.kind() == SchemaNode.FIXED_BINARY:
         physical = 7
     return _WrittenField(
-        "element" if element else node.name(),
+        Pointer(to=node._name),
         physical,
         width,
         signed,
@@ -314,13 +314,12 @@ def _emit_nested_schema(
 ) raises:
     ref node = schema._node_ref(index)
     if node.kind() != SchemaNode.GROUP and node.kind() != SchemaNode.LIST:
-        var element = schema._node_ref(node.parent()).kind() == SchemaNode.LIST
-        _write_schema_field(writer, _nested_field(node, 0, element))
+        _write_schema_field(writer, _nested_field(node, 0))
         return
     writer.begin_struct()
     if index:
         _i32(writer, 3, Int(node.nullable()))
-    _string(writer, 4, node.name())
+    _string(writer, 4, node._name)
     _i32(writer, 5, _schema_children(schema, index))
     if node.kind() == SchemaNode.LIST:
         _i32(writer, 6, 3)  # ConvertedType LIST
@@ -387,7 +386,7 @@ def _nested_footer(
         for c in range(len(leaves)):
             var chunk = chunks[g * len(leaves) + c]
             var field = _nested_field(
-                schema._node_ref(leaves[c]), settings[c].codec, False
+                schema._node_ref(leaves[c]), settings[c].codec
             )
             var path = _ancestry(schema, leaves[c])
             var path_size = len(path)
@@ -414,10 +413,8 @@ def _nested_footer(
             writer.write_collection(CompactType.BINARY, path_size)
             for i in path:
                 ref node = schema._node_ref(i)
-                writer.write_string(
-                    "element" if schema._node_ref(node.parent()).kind()
-                    == SchemaNode.LIST else node.name()
-                )
+                # NestedTable validates the canonical LIST child name.
+                writer.write_string(node._name)
                 if node.kind() == SchemaNode.LIST:
                     writer.write_string("list")
             _i32(writer, 4, field.codec)
@@ -462,7 +459,7 @@ def save_nested_table(
     element names are `element`. Row-aligned pages exceeding max_page_bytes fail;
     callers can lower page_rows, but a single oversized row cannot be staged.
     """
-    var schema = table.schema()
+    ref schema = table._schema
     var columns = table.num_leaves()
     if (
         not columns
@@ -482,10 +479,7 @@ def save_nested_table(
     var indices = List[Int]()
     var settings = List[NumericWriteOptions]()
     for leaf in leaves:
-        var index = 0
-        for i in range(1, leaf):
-            var kind = schema._node_ref(i).kind()
-            index += Int(kind != SchemaNode.GROUP and kind != SchemaNode.LIST)
+        var index = table.leaf_index(leaf)
         indices.append(index)
         var choice = ColumnWriteOptions()
         if len(column_options):

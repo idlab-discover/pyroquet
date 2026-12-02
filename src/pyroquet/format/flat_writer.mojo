@@ -73,8 +73,10 @@ def _plain_header(
     return writer^.finish()
 
 
-struct _WrittenField(Copyable, Movable):
-    var name: String
+struct _WrittenField[origin: ImmOrigin](Copyable, Movable):
+    """Footer layout borrowing its field name until serialization finishes."""
+
+    var name: ImmPointer[String, Self.origin]
     var physical: Int
     var integer_width: Int
     var signed: Bool
@@ -87,7 +89,7 @@ struct _WrittenField(Copyable, Movable):
 
     def __init__(
         out self,
-        var name: String,
+        name: ImmPointer[String, Self.origin],
         physical: Int,
         integer_width: Int,
         signed: Bool,
@@ -98,7 +100,7 @@ struct _WrittenField(Copyable, Movable):
         is_enum: Bool = False,
         is_float16: Bool = False,
     ):
-        self.name = name^
+        self.name = name
         self.physical = physical
         self.integer_width = integer_width
         self.signed = signed
@@ -110,10 +112,11 @@ struct _WrittenField(Copyable, Movable):
         self.is_float16 = is_float16
 
 
-def _write_schema_field(mut writer: CompactWriter, field: _WrittenField) raises:
+def _write_schema_field(
+    mut writer: CompactWriter, field: _WrittenField[_]
+) raises:
     var physical = field.physical
     var nullable = field.nullable
-    var name = field.name.copy()
     var integer_width = field.integer_width
     var signed = field.signed
     writer.begin_struct()
@@ -121,7 +124,7 @@ def _write_schema_field(mut writer: CompactWriter, field: _WrittenField) raises:
     if physical == 7:
         _i32(writer, 2, field.fixed_width)
     _i32(writer, 3, 1 if nullable else 0)
-    _string(writer, 4, name)
+    _string(writer, 4, field.name[])
     if field.is_string or field.is_enum:
         _i32(writer, 6, 4 if field.is_enum else 0)  # ENUM / UTF8
         writer.write_field(10, CompactType.STRUCT)  # LogicalType
@@ -157,11 +160,10 @@ def _write_schema_field(mut writer: CompactWriter, field: _WrittenField) raises:
 
 
 def _write_chunk(
-    mut writer: CompactWriter, field: _WrittenField, chunk: _WrittenGroup
+    mut writer: CompactWriter, field: _WrittenField[_], chunk: _WrittenGroup
 ) raises:
     var physical = field.physical
     var nullable = field.nullable
-    var name = field.name.copy()
     var codec = field.codec
     writer.begin_struct()  # ColumnChunk
     _i64(writer, 2, 0)  # Deprecated file_offset; metadata lives in footer
@@ -175,7 +177,7 @@ def _write_chunk(
         writer.write_i32(Encoding.RLE)  # Levels
     writer.write_field(3, CompactType.LIST)
     writer.write_collection(CompactType.BINARY, 1)
-    writer.write_string(name)
+    writer.write_string(field.name[])
     _i32(writer, 4, codec)
     _i64(writer, 5, chunk.rows)
     _i64(writer, 6, chunk.uncompressed_size)
@@ -189,8 +191,8 @@ def _write_chunk(
     writer.end_struct()
 
 
-def _table_footer(
-    fields: List[_WrittenField],
+def _table_footer[origin: ImmOrigin](
+    fields: List[_WrittenField[origin]],
     rows: Int,
     chunks: List[_WrittenGroup],
     group_count: Int,
@@ -249,10 +251,11 @@ def _numeric_footer(
     codec: Int = 0,
     is_float16: Bool = False,
 ) raises -> List[UInt8]:
-    var fields = List[_WrittenField]()
+    comptime Field = _WrittenField[origin_of(name)]
+    var fields = List[Field]()
     fields.append(
-        _WrittenField(
-            name.copy(),
+        Field(
+            Pointer(to=name),
             physical,
             integer_width,
             signed,

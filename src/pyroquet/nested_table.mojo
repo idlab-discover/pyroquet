@@ -127,7 +127,7 @@ struct NestedTable(Movable):
             var parent = node.parent()
             var count = sizes[parent]
             if parent and schema._node_ref(parent).kind() == SchemaNode.LIST:
-                if node.name() != "element":
+                if node._name != "element":
                     raise Error("Logical LIST child must be named element")
                 count = structures[si[parent]].child_count()
             sizes[i] = count
@@ -152,7 +152,7 @@ struct NestedTable(Movable):
                 if (
                     leaves[li[i]].size() != count
                     or leaves[li[i]].kind() != node.kind()
-                    or leaves[li[i]].name() != node.name()
+                    or leaves[li[i]]._name != node._name
                 ):
                     raise Error("Nested leaf disagrees with schema")
                 if (

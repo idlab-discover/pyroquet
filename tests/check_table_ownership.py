@@ -34,11 +34,24 @@ CASES = {
 def main() raises:
     print(escape()[unsafe_offset=0])
 '''),
+    "mutate_schema_node": (False, '''def main() raises:
+    var owner = Schema([SchemaNode("root", SchemaNode.GROUP, -1)])
+    owner._node_ref(0)._name = "replaced"
+'''),
     "escape_schema_node": (False, '''def escape() raises -> ref[ImmStaticOrigin] SchemaNode:
     var owner = Schema([SchemaNode("root", SchemaNode.GROUP, -1)])
     return owner._node_ref(0)
 def main() raises:
     print(escape().kind())
+'''),
+    "escape_footer_name": (False, '''from pyroquet.nested_write import _nested_field
+from pyroquet.format.flat_writer import _WrittenField
+
+def escape() raises -> _WrittenField[ImmStaticOrigin]:
+    var owner = Schema([SchemaNode("root", SchemaNode.GROUP, -1)])
+    return _nested_field(owner._node_ref(0), 0)
+def main() raises:
+    print(escape().name[])
 '''),
     "escape_column": (False, '''def escape() raises -> ref[ImmStaticOrigin] NumericColumn[DType.uint64]:
     var t = table()
@@ -71,7 +84,7 @@ def main():
         path = out / (name + ".mojo")
         path.write_text(PRELUDE + "\n" + source)
         result = subprocess.run(
-            ["pixi", "run", "mojo", "build", "-I", "src",
+            ["pixi", "run", "--locked", "mojo", "build", "-I", "src",
              str(path), "-o", str(out / name)],
             cwd=ROOT, text=True, capture_output=True,
         )
@@ -79,6 +92,13 @@ def main():
         assert (result.returncode == 0) == valid, (name, result.stderr)
         if not valid:
             assert "error:" in result.stderr
+        if name == "escape_schema_node":
+            assert "cannot return reference with incompatible origin" in result.stderr
+        if name == "escape_footer_name":
+            assert "cannot implicitly convert" in result.stderr
+            assert "_WrittenField[ImmStaticOrigin]" in result.stderr
+        if name == "mutate_schema_node":
+            assert "expression must be mutable in assignment" in result.stderr
         print("PASS", name, flush=True)
 
 

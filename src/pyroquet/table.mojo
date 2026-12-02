@@ -225,7 +225,7 @@ struct Table(Movable):
                 and field.fixed_width() != columns[i].binary().fixed_width()
             ):
                 raise Error("Fixed binary storage width disagrees with schema")
-            if field.name() != columns[i].name():
+            if field._name != columns[i]._name:
                 raise Error("Column name disagrees with schema")
             if columns[i].size() != num_rows:
                 raise Error("Table columns have inconsistent row counts")

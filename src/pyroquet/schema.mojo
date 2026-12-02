@@ -173,11 +173,13 @@ struct Schema(Copyable, Movable, Sized):
         return len(self._nodes)
 
     def node(self, index: Int) raises -> SchemaNode:
+        """Return an owning snapshot that can outlive the schema."""
         return self._node_ref(index).copy()
 
     def _node_ref(
         self, index: Int
     ) raises -> ref[origin_of(self._nodes._owner)] SchemaNode:
+        """Borrow a checked node from the immutable backing storage."""
         if index < 0 or index >= len(self):
             raise Error("Buffer range outside initialized length")
         return self._nodes.view()[index]

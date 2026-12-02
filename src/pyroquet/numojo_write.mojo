@@ -171,7 +171,7 @@ def save_numeric[
     _check_numeric[dtype]()
     comptime width = NumericLayout[dtype].plain_bytes
     options.validate(width, column.size(), column.null_count())
-    var name = column.name()
+    ref name = column._name
     if name.byte_length() == 0:
         raise Error("Numeric output column name must be nonempty")
     var groups = List[_WrittenGroup]()
