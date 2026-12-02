@@ -28,7 +28,7 @@ from .numojo_io import (
     _check_dictionary_header,
     _delta_value,
 )
-from .binary_io import _binary_kind
+from .binary_io import _binary_leaf_kind
 from .numeric_column import NumericColumn
 from .binary_column import BinaryColumn, BinaryBuilder
 from .string_column import StringColumn, _validate_string_binary
@@ -105,10 +105,7 @@ def _kind(node: SchemaElement) -> Int:
     comptime for i in range(len(types)):
         if _matches_numeric[types[i]](node):
             return SchemaNode.numeric_kind[types[i]]()
-    var flat = node.copy()
-    flat.parent = 0
-    flat.max_repetition_level = 0
-    return _binary_kind(flat)
+    return _binary_leaf_kind(node)
 
 
 def _is_list(node: SchemaElement) -> Bool:
@@ -204,7 +201,7 @@ struct _ReadPlan(Movable):
         var element_repeat = List[Int](length=len(metadata.schema), fill=-1)
         var column = 0
         for i in range(1, len(metadata.schema)):
-            var original = metadata.schema[i].copy()
+            ref original = metadata.schema[i]
             var column_index = column
             if not original.is_group():
                 column += 1
@@ -377,17 +374,17 @@ def _scan_leaf(
     limits: PageLimits,
 ) raises -> Int:
     var selected = plan.leaves[leaf]
-    var node = metadata.schema[selected].copy()
+    ref node = metadata.schema[selected]
     var repeated = plan.repeated_def[leaf]
     var ancestors = _ancestors(plan, leaf)
     var rows = 0
     var children = 0
     var previous_element = False
     for group in metadata.row_groups:
-        var col = group.columns[plan.columns[leaf]].copy()
+        ref col = group.columns[plan.columns[leaf]]
         validate_codec(col.codec)
         var cursor = _ColumnPages(
-            col.copy(), group.num_rows, node.max_repetition_level, limits
+            col, group.num_rows, node.max_repetition_level, limits
         )
         var group_rows = 0
         var previous_v2 = False
@@ -488,16 +485,16 @@ def _read_numeric[
     count: Int,
     limits: PageLimits,
 ) raises -> Column:
-    var node = metadata.schema[plan.leaves[leaf]].copy()
+    ref node = metadata.schema[plan.leaves[leaf]]
     var values = empty[dtype]([count])
     var bitmap = List[UInt8](length=_bitmap_bytes(count), fill=0)
     var output = 0
     var nulls = 0
     var repeated = plan.repeated_def[leaf]
     for group in metadata.row_groups:
-        var col = group.columns[plan.columns[leaf]].copy()
+        ref col = group.columns[plan.columns[leaf]]
         var cursor = _ColumnPages(
-            col.copy(), group.num_rows, node.max_repetition_level, limits
+            col, group.num_rows, node.max_repetition_level, limits
         )
         var dictionary = List[Scalar[dtype]]()
         var has_dictionary = False
@@ -607,8 +604,8 @@ def _read_binary(
     arena_budget: Int,
     limits: PageLimits,
 ) raises -> Column:
-    var node = metadata.schema[plan.leaves[leaf]].copy()
-    var schema_node = plan.nodes[plan.leaf_nodes[leaf]].copy()
+    ref node = metadata.schema[plan.leaves[leaf]]
+    ref schema_node = plan.nodes[plan.leaf_nodes[leaf]]
     var kind = schema_node.kind()
     var width = schema_node.fixed_width()
     var repeated = plan.repeated_def[leaf]
@@ -625,9 +622,9 @@ def _read_binary(
         bits.resize(_bitmap_bytes(count), 0)
     var output = 0
     for group in metadata.row_groups:
-        var col = group.columns[plan.columns[leaf]].copy()
+        ref col = group.columns[plan.columns[leaf]]
         var cursor = _ColumnPages(
-            col.copy(), group.num_rows, node.max_repetition_level, limits
+            col, group.num_rows, node.max_repetition_level, limits
         )
         var dictionary = BinaryColumn([0], [])
         var has_dictionary = False

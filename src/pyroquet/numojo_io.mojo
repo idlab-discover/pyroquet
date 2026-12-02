@@ -460,7 +460,7 @@ def _load_numeric_from_file[
 ) raises -> NumericColumn[dtype]:
     """Decode one selected leaf using already validated metadata and open file.
     """
-    var node = metadata.schema[selected].copy()
+    ref node = metadata.schema[selected]
     if not _matches_numeric[dtype](node) or node.max_repetition_level != 0:
         raise Error(
             "Expected a flat required/optional column matching requested dtype"
@@ -487,9 +487,8 @@ def _load_numeric_from_file[
     for group in metadata.row_groups:
         var dictionary = List[Scalar[dtype]]()
         var has_dictionary = False
-        var cursor = _ColumnPages(
-            group.columns[column_index].copy(), group.num_rows, 0, page_limits
-        )
+        ref col = group.columns[column_index]
+        var cursor = _ColumnPages(col, group.num_rows, 0, page_limits)
         while True:
             var next = cursor.next(file)
             if not next:
@@ -508,7 +507,7 @@ def _load_numeric_from_file[
             if len(bytes) != page.header.compressed_page_size:
                 raise Error("Short data-page payload read")
             bytes = _page_body(
-                bytes^, page.header, group.columns[column_index].codec
+                bytes^, page.header, col.codec
             )
             if page.header.page_type == PageType.DICTIONARY_PAGE:
                 dictionary = _plain_dictionary[dtype](

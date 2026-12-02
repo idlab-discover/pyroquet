@@ -19,6 +19,10 @@ from .format.codes import Encoding, PageType
 def _binary_kind(node: SchemaElement) -> Int:
     if node.parent != 0 or node.max_repetition_level != 0:
         return -1
+    return _binary_leaf_kind(node)
+
+
+def _binary_leaf_kind(node: SchemaElement) -> Int:
     # LogicalType is authoritative; ConvertedType is a legacy fallback only.
     if node.logical_type == 1 or (
         node.logical_type == -1 and node.converted_type == 0
@@ -47,7 +51,7 @@ def _load_binary_from_file(
     max_output_bytes: Int,
     page_limits: PageLimits,
 ) raises -> Column:
-    var node = metadata.schema[selected].copy()
+    ref node = metadata.schema[selected]
     var kind = _binary_kind(node)
     if kind < 0 or max_output_bytes < 0:
         raise Error("Unsupported Boolean/binary schema or output budget")
@@ -69,9 +73,8 @@ def _load_binary_from_file(
     for group in metadata.row_groups:
         var dictionary = BinaryColumn([0], [])
         var has_dictionary = False
-        var cursor = _ColumnPages(
-            group.columns[column_index].copy(), group.num_rows, 0, page_limits
-        )
+        ref col = group.columns[column_index]
+        var cursor = _ColumnPages(col, group.num_rows, 0, page_limits)
         while True:
             var next = cursor.next(file)
             if not next:
@@ -79,7 +82,7 @@ def _load_binary_from_file(
             var page = next.value()
             var h = page.header
             var data = file.read_bytes(h.compressed_page_size)
-            data = _page_body(data^, h, group.columns[column_index].codec)
+            data = _page_body(data^, h, col.codec)
             if h.page_type == PageType.DICTIONARY_PAGE:
                 if kind == SchemaNode.BOOLEAN or (
                     h.encoding != Encoding.PLAIN

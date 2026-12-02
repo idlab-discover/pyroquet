@@ -278,7 +278,11 @@ struct _ColumnPages(Movable):
     Drain next() through None to validate final totals. Discard on any error.
     """
 
-    var col: ColumnChunk
+    var codec: Int
+    var expected_first_data: Int64
+    var expected_dictionary: Int64
+    var expected_values: Int64
+    var expected_uncompressed: Int64
     var offset: Int64
     var end: Int64
     var page_count: Int
@@ -294,7 +298,7 @@ struct _ColumnPages(Movable):
 
     def __init__(
         out self,
-        var col: ColumnChunk,
+        col: ColumnChunk,
         num_rows: Int64,
         max_repetition: Int,
         limits: PageLimits,
@@ -303,7 +307,11 @@ struct _ColumnPages(Movable):
         if col.dictionary_page_offset != -1:
             self.offset = col.dictionary_page_offset
         self.end = self.offset + col.total_compressed_size
-        self.col = col^
+        self.codec = col.codec
+        self.expected_first_data = col.data_page_offset
+        self.expected_dictionary = col.dictionary_page_offset
+        self.expected_values = col.num_values
+        self.expected_uncompressed = col.total_uncompressed_size
         self.page_count = 0
         self.values = 0
         self.uncompressed = 0
@@ -343,7 +351,7 @@ struct _ColumnPages(Movable):
             case _:
                 pass
         if (
-            self.col.codec == CompressionCodec.UNCOMPRESSED
+            self.codec == CompressionCodec.UNCOMPRESSED
             and h.compressed_page_size != h.uncompressed_page_size
         ):
             raise Error("UNCOMPRESSED codec has inconsistent page sizes")
@@ -356,16 +364,16 @@ struct _ColumnPages(Movable):
         return page
 
     def _finish(self) raises:
-        if self.dictionary != self.col.dictionary_page_offset:
+        if self.dictionary != self.expected_dictionary:
             raise Error("Dictionary page offset disagrees with footer")
         if (
             self.first_data != -1
-            and self.first_data != self.col.data_page_offset
+            and self.first_data != self.expected_first_data
         ):
             raise Error("First data page offset disagrees with footer")
         if (
-            self.values != self.col.num_values
-            or self.uncompressed != self.col.total_uncompressed_size
+            self.values != self.expected_values
+            or self.uncompressed != self.expected_uncompressed
         ):
             raise Error("Page totals disagree with column metadata")
         if self.all_v2 and self.v2_rows != self.num_rows:
@@ -391,13 +399,12 @@ def inspect_column_pages(
         raise Error("Row-group index out of range")
     if column < 0 or column >= len(metadata.row_groups[row_group].columns):
         raise Error("Column index out of range")
-    var col = metadata.row_groups[row_group].columns[column].copy()
+    ref group = metadata.row_groups[row_group]
+    ref col = group.columns[column]
     var cursor = _ColumnPages(
-        col^,
-        metadata.row_groups[row_group].num_rows,
-        metadata.schema[
-            metadata.row_groups[row_group].columns[column].schema_index
-        ].max_repetition_level,
+        col,
+        group.num_rows,
+        metadata.schema[col.schema_index].max_repetition_level,
         limits,
     )
     var pages = List[PageLocation]()
