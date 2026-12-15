@@ -1,6 +1,6 @@
 """Spec-derived delta controls; Encodings.md Delta Encoding, including padding."""
 from std.testing import assert_equal, assert_raises, TestSuite
-from pyroquet.format.delta import _DeltaDecoder
+from pyroquet.format.delta import _delta_decoder
 from pyroquet.numojo_io import _delta_value, _decode_numeric_page
 from pyroquet.format.pages import PageHeader
 from numojo.routines.creation import empty
@@ -25,37 +25,51 @@ def _constant(count: Int, first: UInt64, minimum: UInt64) -> List[UInt8]:
     return data^
 
 
+def test_empty_and_bounded_substream() raises:
+    var empty = List[UInt8]()
+    var decoder = _delta_decoder[32](empty, 0, 0, 0)
+    decoder.finish()
+    var page: List[UInt8] = [255, 128, 1, 4, 1, 14, 255]
+    var value = _delta_decoder[32](page, 1, 6, 1)
+    assert_equal(value.next(), UInt64(7))
+    value.finish()
+    with assert_raises():
+        _ = _delta_decoder[32](page, 1, 5, 1)
+    with assert_raises():
+        _ = _delta_decoder[32](page, 1, 8, 1)
+
+
 def test_constant_decreasing_multiblock_and_wrapping() raises:
     var counts: List[Int] = [0, 1, 2, 32, 33, 34, 128, 129, 130, 513]
     for count in counts:
         var data = _constant(count, 200, 3)  # first 100, delta -2
-        var decoder = _DeltaDecoder[32](data, 0, len(data), count)
+        var decoder = _delta_decoder[32](data, 0, len(data), count)
         for i in range(count):
-            assert_equal(decoder.next(data), UInt64(UInt32(100 - 2 * i)))
+            assert_equal(decoder.next(), UInt64(UInt32(100 - 2 * i)))
         decoder.finish()
     # max signed -> min signed and unsigned max -> zero wrap at physical width.
     var data = _constant(4, 0xFFFFFFFE, 2)
-    var decoder = _DeltaDecoder[32](data, 0, len(data), 4)
+    var decoder = _delta_decoder[32](data, 0, len(data), 4)
     for i in range(4):
-        assert_equal(decoder.next(data), UInt64(0x7FFFFFFF) + UInt64(i))
+        assert_equal(decoder.next(), UInt64(0x7FFFFFFF) + UInt64(i))
     decoder.finish()
     data = _constant(4, 1, 2)
-    decoder = _DeltaDecoder[32](data, 0, len(data), 4)
-    assert_equal(decoder.next(data), UInt64(0xFFFFFFFF))
+    var wrapped = _delta_decoder[32](data, 0, len(data), 4)
+    assert_equal(wrapped.next(), UInt64(0xFFFFFFFF))
     for i in range(3):
-        assert_equal(decoder.next(data), UInt64(i))
-    decoder.finish()
+        assert_equal(wrapped.next(), UInt64(i))
+    wrapped.finish()
     data = _constant(4, 0xFFFFFFFFFFFFFFFE, 2)
-    var wide = _DeltaDecoder[64](data, 0, len(data), 4)
+    var wide = _delta_decoder[64](data, 0, len(data), 4)
     for i in range(4):
-        assert_equal(wide.next(data), UInt64(0x7FFFFFFFFFFFFFFF) + UInt64(i))
+        assert_equal(wide.next(), UInt64(0x7FFFFFFFFFFFFFFF) + UInt64(i))
     wide.finish()
     data = _constant(4, 1, 2)
-    wide = _DeltaDecoder[64](data, 0, len(data), 4)
-    assert_equal(wide.next(data), UInt64.MAX)
+    var wide_wrapped = _delta_decoder[64](data, 0, len(data), 4)
+    assert_equal(wide_wrapped.next(), UInt64.MAX)
     for i in range(3):
-        assert_equal(wide.next(data), UInt64(i))
-    wide.finish()
+        assert_equal(wide_wrapped.next(), UInt64(i))
+    wide_wrapped.finish()
 
 
 def _packed(width: Int, count: Int = 3) -> List[UInt8]:
@@ -81,26 +95,26 @@ def _packed(width: Int, count: Int = 3) -> List[UInt8]:
 def test_all_widths_arbitrary_padding_and_minimum_wrap() raises:
     for width in range(65):
         var data = _packed(width)
-        var decoder = _DeltaDecoder[64](data, 0, len(data), 3)
+        var decoder = _delta_decoder[64](data, 0, len(data), 3)
         var mask = UInt64.MAX
         if width < 64:
             mask = (UInt64(1) << UInt64(width)) - 1
-        assert_equal(decoder.next(data), UInt64(0))
-        assert_equal(decoder.next(data), mask - 1)
-        assert_equal(decoder.next(data), (mask - 1) * 2)
+        assert_equal(decoder.next(), UInt64(0))
+        assert_equal(decoder.next(), mask - 1)
+        assert_equal(decoder.next(), (mask - 1) * 2)
         decoder.finish()
         if width <= 32:
-            var small = _DeltaDecoder[32](data, 0, len(data), 3)
-            assert_equal(small.next(data), UInt64(0))
-            assert_equal(small.next(data), UInt64(UInt32(mask - 1)))
-            assert_equal(small.next(data), UInt64(UInt32((mask - 1) * 2)))
+            var small = _delta_decoder[32](data, 0, len(data), 3)
+            assert_equal(small.next(), UInt64(0))
+            assert_equal(small.next(), UInt64(UInt32(mask - 1)))
+            assert_equal(small.next(), UInt64(UInt32((mask - 1) * 2)))
             small.finish()
 
 
 def _consume(data: List[UInt8], count: Int) raises:
-    var decoder = _DeltaDecoder[32](data, 0, len(data), count)
+    var decoder = _delta_decoder[32](data, 0, len(data), count)
     for _ in range(count):
-        _ = decoder.next(data)
+        _ = decoder.next()
     decoder.finish()
 
 

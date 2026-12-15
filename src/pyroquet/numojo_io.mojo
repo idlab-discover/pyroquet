@@ -21,7 +21,7 @@ from .format.metadata import (
 )
 from .format.pages import PageLimits, PageHeader, _ColumnPages
 from .format.hybrid import _HybridDecoder
-from .format.delta import _DeltaDecoder
+from .format.delta import _delta_decoder
 from .format.flat_pages import _page_body, _flat_page_values, _u32
 
 
@@ -303,7 +303,7 @@ def _decode_delta_page[
         ):
             raise Error("Delta page exceeds output allocation")
         var framing = _flat_page_values(bytes, h, nullable, bitmap, output)
-        var decoder = _DeltaDecoder[
+        var decoder = _delta_decoder[
             64 if NumericLayout[dtype].native_bytes == 8 else 32
         ](bytes, framing[0], len(bytes), framing[1])
         var pointer = values.unsafe_ptr()
@@ -316,7 +316,7 @@ def _decode_delta_page[
                 )
             var value = Scalar[dtype](0)
             if valid:
-                value = _delta_value[dtype](decoder.next(bytes))
+                value = _delta_value[dtype](decoder.next())
             pointer[unsafe_offset=output + i] = value
         decoder.finish()
         return h.num_values - framing[1]

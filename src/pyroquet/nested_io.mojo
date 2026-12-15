@@ -18,7 +18,7 @@ from .format.pages import PageLimits, PageHeader, _ColumnPages
 from .format.nested_levels import _NestedLevels
 from .format.flat_pages import _page_body
 from .format.hybrid import _HybridDecoder
-from .format.delta import _DeltaDecoder
+from .format.delta import _delta_decoder
 from .format.binary_values import decode_plain_binary, _PlainBinaryValues
 from .format.boolean_values import _decode_boolean_at
 from .numojo_io import (
@@ -515,7 +515,7 @@ def _read_numeric[
             comptime delta_bits = 64 if NumericLayout[
                 dtype
             ].native_bytes == 8 else 32
-            var delta = _DeltaDecoder[delta_bits](data, len(data), len(data), 0)
+            var delta = _delta_decoder[delta_bits](data, len(data), len(data), 0)
             match h.encoding:
                 case Encoding.PLAIN_DICTIONARY | Encoding.RLE_DICTIONARY:
                     if not has_dictionary or pos >= len(data):
@@ -529,7 +529,7 @@ def _read_numeric[
                     comptime if not dtype.is_integral():
                         raise Error("Delta requires physical INT32/INT64")
                     else:
-                        delta = _DeltaDecoder[delta_bits](
+                        delta = _delta_decoder[delta_bits](
                             data, pos, len(data), present
                         )
                 case Encoding.PLAIN:
@@ -560,7 +560,7 @@ def _read_numeric[
                             )
                         value = dictionary[index]
                     elif h.encoding == Encoding.DELTA_BINARY_PACKED:
-                        value = _delta_value[dtype](delta.next(data))
+                        value = _delta_value[dtype](delta.next())
                     else:
                         value = _plain_value[dtype](data, pos)
                         pos += NumericLayout[dtype].plain_bytes
