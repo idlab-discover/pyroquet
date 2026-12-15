@@ -1,6 +1,8 @@
 """Bounded Parquet RLE/bit-packed integers, excluding any framing prefix."""
 from std.sys.info import Endian
 
+comptime _PACKED_WIDTHS = [1, 3, 8, 14, 15, 16, 17, 18]
+
 
 struct _HybridDecoder(Movable):
     """Stream exactly count integers without allocating from wire run lengths.
@@ -151,7 +153,7 @@ struct _HybridDecoder(Movable):
     ](
         mut self, data: List[UInt8], destination: Span[UInt32, O], count: Int
     ) -> Int:
-        comptime assert width == 1 or width == 3 or width == 8 or 14 <= width <= 18
+        comptime assert width in _PACKED_WIDTHS
         # Called only at an eight-value group boundary. Reconstruct the logical
         # cursor, discarding any reservoir prefetch from a preceding scalar call.
         var offset = self._pos - (self._run_left // 8) * width
@@ -176,6 +178,7 @@ struct _HybridDecoder(Movable):
             else:
                 var shifts = SIMD[DType.uint32, 8]()
                 comptime if width <= 3:
+                    comptime assert width * 8 <= 32
                     var group = UInt32(0)
                     comptime for byte in range(width):
                         group |= UInt32(data[offset + byte]) << UInt32(8 * byte)
@@ -184,6 +187,7 @@ struct _HybridDecoder(Movable):
                         shifts[lane] = UInt32(lane * width)
                 else:
                     comptime for lane in range(8):
+                        comptime assert lane * width % 8 + width <= 32
                         ids[lane] = (
                             data.unsafe_ptr()
                             .unsafe_offset(offset + lane * width // 8)
@@ -224,9 +228,8 @@ struct _HybridDecoder(Movable):
             count = min(count, min(len(destination), 64))
             var written = 0
             if count >= 8 and self._run_left % 8 == 0:
-                comptime widths = [1, 3, 8, 14, 15, 16, 17, 18]
-                comptime for i in range(len(widths)):
-                    comptime width = widths[i]
+                comptime for i in range(len(_PACKED_WIDTHS)):
+                    comptime width = _PACKED_WIDTHS[i]
                     comptime if width <= 8 or Endian.native() == .little:
                         if self._width == width:
                             written = self._packed_groups[width](
