@@ -13,7 +13,6 @@ struct _HybridDecoder[origin: ImmOrigin](Movable):
     """
 
     var _pos: Int
-    var _data: Span[UInt8, Self.origin]
     var _width: Int
     var _left: Int
     var _run_left: Int
@@ -22,6 +21,7 @@ struct _HybridDecoder[origin: ImmOrigin](Movable):
     var _byte_pos: Int
     var _buffer: UInt64
     var _bits: Int
+    var _data: Span[UInt8, Self.origin]
 
     def __init__(
         out self,
