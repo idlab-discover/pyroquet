@@ -56,16 +56,20 @@ def _check[
     var count = len(expected_ids)
     var output = List[Scalar[dtype]](length=count + 4, fill=Scalar[dtype](19))
     var decoder = _HybridDecoder(
-        0, len(data), width, count if decoder_count < 0 else decoder_count
+        data[:],
+        0,
+        len(data),
+        width,
+        count if decoder_count < 0 else decoder_count,
     )
     if reject:
         with assert_raises():
             _gather_dictionary[dtype](
-                data, decoder, dictionary, Span(output)[2 : count + 2]
+                decoder, dictionary, Span(output)[2 : count + 2]
             )
     else:
         _gather_dictionary[dtype](
-            data, decoder, dictionary, Span(output)[2 : count + 2]
+            decoder, dictionary, Span(output)[2 : count + 2]
         )
         for i in range(count):
             _assert_bits[dtype](output[i + 2], dictionary[Int(expected_ids[i])])

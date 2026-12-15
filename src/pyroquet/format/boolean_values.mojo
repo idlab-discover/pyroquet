@@ -36,12 +36,12 @@ def _decode_boolean_at(
         length |= UInt32(data[start + i]) << UInt32(i * 8)
     if Int(length) != len(data) - start - 4:
         raise Error("Boolean RLE length mismatch")
-    var decoder = _HybridDecoder(start + 4, len(data), 1, count)
+    var decoder = _HybridDecoder(data[:], start + 4, len(data), 1, count)
     var values = List[UInt8]()
     for _ in range(size):
         values.append(0)
     for i in range(count):
-        if decoder.next(data) != 0:
+        if decoder.next() != 0:
             values[i // 8] |= UInt8(1) << UInt8(i % 8)
     decoder.finish()
     return BooleanColumn(count, values^)

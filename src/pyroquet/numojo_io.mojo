@@ -76,7 +76,7 @@ def _plain_value[
             bits |= UInt64(bytes[offset + j]) << UInt64(j * 8)
         return bitcast[dtype](bits)
     else:
-        var bits = _u32(bytes, offset, len(bytes))
+        var bits = _u32(bytes[:], offset, len(bytes))
         comptime if NumericLayout[dtype].native_bytes == 4:
             return bitcast[dtype](bits)
         elif dtype.is_signed():
@@ -136,8 +136,7 @@ def _decode_plain_values[
 def _gather_dictionary[
     dtype: DType, origin: MutOrigin
 ](
-    bytes: List[UInt8],
-    mut ids: _HybridDecoder,
+    mut ids: _HybridDecoder[_],
     dictionary: List[Scalar[dtype]],
     destination: Span[Scalar[dtype], origin],
 ) raises:
@@ -146,9 +145,7 @@ def _gather_dictionary[
     var output = 0
     var pointer = destination.unsafe_ptr()
     while output < len(destination):
-        var batch = ids.next_batch(
-            bytes, Span(scratch), len(destination) - output
-        )
+        var batch = ids.next_batch(Span(scratch), len(destination) - output)
         var count = batch[0]
         if batch[1]:
             var index = scratch[0]
@@ -225,17 +222,21 @@ def _decode_numeric_page_impl[
                 present,
             )
             return 0
-    var ids = _HybridDecoder(0, 0, 0, 0)
+    var ids = _HybridDecoder(bytes[:], 0, 0, 0, 0)
     if indexed:
         if data_start >= len(bytes):
             raise Error("Missing dictionary ID bit width")
         ids = _HybridDecoder(
-            data_start + 1, len(bytes), Int(bytes[data_start]), present
+            bytes[:],
+            data_start + 1,
+            len(bytes),
+            Int(bytes[data_start]),
+            present,
         )
     comptime if indexed:
         if nulls == 0:
             _gather_dictionary[dtype](
-                bytes, ids, dictionary, values[output : output + present]
+                ids, dictionary, values[output : output + present]
             )
             return 0
     var pointer = values.unsafe_ptr()
@@ -250,7 +251,7 @@ def _decode_numeric_page_impl[
         var value = Scalar[dtype](0)
         if valid:
             comptime if indexed:
-                var index = ids.next(bytes)
+                var index = ids.next()
                 if UInt64(index) >= UInt64(len(dictionary)):
                     raise Error("Dictionary ID outside dictionary")
                 value = dictionary[Int(index)]

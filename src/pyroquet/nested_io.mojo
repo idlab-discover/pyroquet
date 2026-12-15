@@ -388,10 +388,10 @@ def _scan_leaf(
                     file.read_bytes(h.compressed_page_size), h, col.codec
                 )
             var levels = _NestedLevels(
-                data, h, node.max_repetition_level, node.max_definition_level
+                data[:], h, node.max_repetition_level, node.max_definition_level
             )
             for event in range(h.num_values):
-                var pair = levels.next(data)
+                var pair = levels.next()
                 var rep = pair[0]
                 var definition = pair[1]
                 var is_element = repeated < 0 or definition >= repeated
@@ -457,10 +457,10 @@ def _page_counts(
     data: List[UInt8], h: PageHeader, node: SchemaElement
 ) raises -> Tuple[Int, Int]:
     var levels = _NestedLevels(
-        data, h, node.max_repetition_level, node.max_definition_level
+        data[:], h, node.max_repetition_level, node.max_definition_level
     )
     for _ in range(h.num_values):
-        _ = levels.next(data)
+        _ = levels.next()
     levels.finish()
     return levels.start, levels.present
 
@@ -505,17 +505,19 @@ def _read_numeric[
             var pos = framing[0]
             var present = framing[1]
             var levels = _NestedLevels(
-                data, h, node.max_repetition_level, node.max_definition_level
+                data[:], h, node.max_repetition_level, node.max_definition_level
             )
             var indexed = (
                 h.encoding == Encoding.PLAIN_DICTIONARY
                 or h.encoding == Encoding.RLE_DICTIONARY
             )
-            var ids = _HybridDecoder(0, 0, 0, 0)
+            var ids = _HybridDecoder(data[:], 0, 0, 0, 0)
             comptime delta_bits = 64 if NumericLayout[
                 dtype
             ].native_bytes == 8 else 32
-            var delta = _delta_decoder[delta_bits](data, len(data), len(data), 0)
+            var delta = _delta_decoder[delta_bits](
+                data, len(data), len(data), 0
+            )
             match h.encoding:
                 case Encoding.PLAIN_DICTIONARY | Encoding.RLE_DICTIONARY:
                     if not has_dictionary or pos >= len(data):
@@ -523,7 +525,7 @@ def _read_numeric[
                             "Nested numeric dictionary/ID width missing"
                         )
                     ids = _HybridDecoder(
-                        pos + 1, len(data), Int(data[pos]), present
+                        data[:], pos + 1, len(data), Int(data[pos]), present
                     )
                 case Encoding.DELTA_BINARY_PACKED:
                     comptime if not dtype.is_integral():
@@ -541,7 +543,7 @@ def _read_numeric[
                 case _:
                     raise Error("Unsupported nested numeric encoding")
             for _ in range(h.num_values):
-                var pair = levels.next(data)
+                var pair = levels.next()
                 var definition = pair[1]
                 if repeated >= 0 and definition < repeated:
                     continue
@@ -553,7 +555,7 @@ def _read_numeric[
                 if definition == node.max_definition_level:
                     bitmap[output // 8] |= UInt8(1) << UInt8(output % 8)
                     if indexed:
-                        var index = Int(ids.next(data))
+                        var index = Int(ids.next())
                         if index >= len(dictionary):
                             raise Error(
                                 "Nested numeric dictionary index out of range"
@@ -650,11 +652,11 @@ def _read_binary(
             var start = framing[0]
             var payload = Span(data)[start:]
             var levels = _NestedLevels(
-                data, h, node.max_repetition_level, node.max_definition_level
+                data[:], h, node.max_repetition_level, node.max_definition_level
             )
             var plain = _PlainBinaryValues(payload, width)
             var booleans = BooleanColumn(0, [])
-            var ids = _HybridDecoder(0, 0, 0, 0)
+            var ids = _HybridDecoder(data[:], 0, 0, 0, 0)
             var indexed = (
                 h.encoding == Encoding.PLAIN_DICTIONARY
                 or h.encoding == Encoding.RLE_DICTIONARY
@@ -667,7 +669,7 @@ def _read_binary(
                 if not has_dictionary or len(payload) == 0:
                     raise Error("Nested binary dictionary/ID width missing")
                 ids = _HybridDecoder(
-                    start + 1, len(data), Int(payload[0]), present
+                    data[:], start + 1, len(data), Int(payload[0]), present
                 )
             elif h.encoding == Encoding.PLAIN:
                 if present >= limits.max_page_bytes // 8:
@@ -679,7 +681,7 @@ def _read_binary(
                 raise Error("Unsupported nested binary encoding")
             var used = 0
             for _ in range(h.num_values):
-                var pair = levels.next(data)
+                var pair = levels.next()
                 var definition = pair[1]
                 if repeated >= 0 and definition < repeated:
                     continue
@@ -697,7 +699,7 @@ def _read_binary(
                     else:
                         builder.append_null()
                 elif indexed:
-                    var index = Int(ids.next(data))
+                    var index = Int(ids.next())
                     if index >= len(dictionary):
                         raise Error(
                             "Nested binary dictionary index out of range"

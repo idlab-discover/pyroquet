@@ -20,9 +20,9 @@ def _header(
 def _consume(
     data: List[UInt8], h: PageHeader, rep: Int = 1, definition: Int = 3
 ) raises:
-    var decoder = _NestedLevels(data, h, rep, definition)
+    var decoder = _NestedLevels(data[:], h, rep, definition)
     for _ in range(h.num_values):
-        _ = decoder.next(data)
+        _ = decoder.next()
     decoder.finish()
 
 
@@ -30,10 +30,10 @@ def test_multilevel_list_patterns_and_v2_counts() raises:
     # RLE pairs: reps 0,0,0,1,0; defs 0(null),1(empty),2(null element),3(value),3.
     var data: List[UInt8] = [6, 0, 2, 1, 2, 0, 2, 0, 2, 1, 2, 2, 4, 3]
     var h = _header(5, 4, 3, 6, 8)
-    var decoder = _NestedLevels(data, h, 1, 3)
+    var decoder = _NestedLevels(data[:], h, 1, 3)
     var definitions: List[Int] = [0, 1, 2, 3, 3]
     for i in range(5):
-        var pair = decoder.next(data)
+        var pair = decoder.next()
         assert_equal(pair[0], 1 if i == 3 else 0)
         assert_equal(pair[1], definitions[i])
     decoder.finish()

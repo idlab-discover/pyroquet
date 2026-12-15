@@ -18,9 +18,9 @@ def _level_width(maximum: Int) -> Int:
     return width
 
 
-struct _NestedLevels(Movable):
-    var repetitions: _HybridDecoder
-    var definitions: _HybridDecoder
+struct _NestedLevels[origin: ImmOrigin](Movable):
+    var repetitions: _HybridDecoder[Self.origin]
+    var definitions: _HybridDecoder[Self.origin]
     var max_rep: Int
     var max_def: Int
     var remaining: Int
@@ -31,7 +31,11 @@ struct _NestedLevels(Movable):
     var header: PageHeader
 
     def __init__(
-        out self, data: List[UInt8], h: PageHeader, max_rep: Int, max_def: Int
+        out self,
+        data: Span[UInt8, Self.origin],
+        h: PageHeader,
+        max_rep: Int,
+        max_def: Int,
     ) raises:
         if (
             max_rep < 0
@@ -89,12 +93,14 @@ struct _NestedLevels(Movable):
             case _:
                 raise Error("Expected nested data page")
         self.repetitions = _HybridDecoder(
+            data,
             rep_start,
             rep_end,
             _level_width(max_rep),
             h.num_values if max_rep else 0,
         )
         self.definitions = _HybridDecoder(
+            data,
             def_start,
             def_end,
             _level_width(max_def),
@@ -109,15 +115,15 @@ struct _NestedLevels(Movable):
         self.first = True
         self.header = h
 
-    def next(mut self, data: List[UInt8]) raises -> Tuple[Int, Int]:
+    def next(mut self) raises -> Tuple[Int, Int]:
         if self.remaining == 0:
             raise Error("Nested levels exhausted")
         var rep = 0
         var definition = 0
         if self.max_rep:
-            rep = Int(self.repetitions.next(data))
+            rep = Int(self.repetitions.next())
         if self.max_def:
-            definition = Int(self.definitions.next(data))
+            definition = Int(self.definitions.next())
         if rep > self.max_rep or definition > self.max_def:
             raise Error("Level exceeds schema-derived maximum")
         if (

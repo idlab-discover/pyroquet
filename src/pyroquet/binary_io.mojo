@@ -134,7 +134,7 @@ def _load_binary_from_file(
                     or h.encoding == Encoding.RLE_DICTIONARY
                 )
                 var plain = _PlainBinaryValues(payload, width)
-                var ids = _HybridDecoder(0, 0, 0, 0)
+                var ids = _HybridDecoder(data[:], 0, 0, 0, 0)
                 match h.encoding:
                     case Encoding.PLAIN_DICTIONARY | Encoding.RLE_DICTIONARY:
                         if not has_dictionary or len(payload) == 0:
@@ -142,7 +142,11 @@ def _load_binary_from_file(
                                 "Missing binary dictionary or ID bit width"
                             )
                         ids = _HybridDecoder(
-                            start + 1, len(data), Int(payload[0]), present
+                            data[:],
+                            start + 1,
+                            len(data),
+                            Int(payload[0]),
+                            present,
                         )
                     case Encoding.PLAIN:
                         _ = plain.validate(present, page_limits.max_page_bytes)
@@ -152,7 +156,7 @@ def _load_binary_from_file(
                     var row = output + i
                     if validity[row // 8] & (UInt8(1) << UInt8(row % 8)):
                         if indexed:
-                            var index = Int(ids.next(data))
+                            var index = Int(ids.next())
                             if index >= len(dictionary):
                                 raise Error("Binary dictionary ID out of range")
                             if kind == SchemaNode.ENUM:

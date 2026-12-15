@@ -9,7 +9,7 @@ from ..compression import decompress, validate_codec
 from .codes import CompressionCodec, Encoding, PageType
 
 
-def _u32(bytes: List[UInt8], offset: Int, end: Int) raises -> UInt32:
+def _u32(bytes: Span[UInt8, _], offset: Int, end: Int) raises -> UInt32:
     if offset < 0 or offset > end or end > len(bytes) or end - offset < 4:
         raise Error("Truncated UInt32 payload")
     var value = UInt32(0)
@@ -141,7 +141,7 @@ def _flat_page_values(
                 if h.definition_level_encoding != Encoding.RLE:
                     raise Error("Only hybrid definition levels are supported")
                 start = 4
-                var length = Int(_u32(data, 0, len(data)))
+                var length = Int(_u32(data[:], 0, len(data)))
                 if length > len(data) - start:
                     raise Error("Definition levels exceed page")
                 end = start + length
