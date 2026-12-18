@@ -1,12 +1,13 @@
 """Bounded Zstandard frames through the Linux LP64 C ABI, loaded on use."""
 from std.ffi import OwnedDLHandle, c_int, c_uint, c_ulong
 from std.sys import size_of
+from ._library import open_codec
 
 
 def _library() raises -> OwnedDLHandle:
     comptime assert size_of[c_ulong]() == 8
     comptime assert size_of[Int]() == 8
-    return OwnedDLHandle("libzstd.so.1")
+    return open_codec("libzstd.so.1")
 
 
 def decode_zstd(

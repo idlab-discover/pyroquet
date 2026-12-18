@@ -322,13 +322,26 @@ def fixtures_and_parity(gate, large, binary=None):
 
 def execution_audit(gate, binary, fixture, directory):
     # Trace actual dynamic loading on the tested native path, including lazy codecs.
-    env = dict(os.environ, LD_DEBUG='libs', PYTHONHOME='/pyroquet-no-python',
+    codec = fixture['options']['codec']
+    library = {2: 'libz.so.1', 6: 'libzstd.so.1'}.get(codec)
+    debug = 'libs,bindings' if library else 'libs'
+    env = dict(os.environ, LD_DEBUG=debug, PYTHONHOME='/pyroquet-no-python',
                PYTHONPATH='/pyroquet-no-python')
     record = gate.run('native-loader-audit', [binary, directory / fixture['path'], '-',
                                             str(fixture['decoded_budget_bytes'])], env=env)
     loaded = Path(record['stderr']).read_text()
     if 'libpython' in loaded.lower():
         raise RuntimeError('Native execution unexpectedly loaded libpython')
+    if library:
+        # MAX 26.8 also exports zlib/ZSTD functions. Never pass the selected
+        # codec's private state to a different copy in libLLVMSupport.
+        bindings = [line for line in loaded.splitlines()
+                    if 'binding file ' in line and f'/{library} [' in line.partition(' to ')[0]]
+        if not bindings:
+            raise RuntimeError(f'No loader binding evidence for {library}')
+        for line in bindings:
+            if 'libLLVMSupport.so' in line.partition(' to ')[2]:
+                raise RuntimeError(f'Codec symbol resolved into LLVM: {line}')
     for tool in ('readelf', 'ldd'):
         args = [tool, '-d', binary] if tool == 'readelf' else [tool, binary]
         step = gate.run('native-' + tool, args)
