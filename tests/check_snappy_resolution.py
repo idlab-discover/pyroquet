@@ -37,7 +37,7 @@ def sha(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default="a7751a507f5e54e499ed33c40926ae3a3b586021",
-                        help="Codec commit to verify (default: the v0.2.1 Mojo 1.2 build)")
+                        help="Codec commit to verify (default: the v0.2.1 source)")
     parser.add_argument("--codec-repo", type=Path, default=ROOT.parent / "mojo-snappy",
                         help="Local codec repository; fetched into build/ when absent")
     args = parser.parse_args()

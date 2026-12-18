@@ -21,7 +21,12 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / 'build/oracle-uv/bin/python'
-PINNED = {'numojo': ('0.12.0', 'hb0f4dca_0'), 'mojo-snappy': ('0.2.1', 'hb0f4dca_0')}
+PINNED = {
+    'mojo-compiler': ('1.3.0', 'release'),
+    'max-core': ('26.8.0', 'release'),
+    'numojo': ('0.12.0', 'mojo130_cc7517d_1'),
+    'mojo-snappy': ('0.2.1', 'mojo130_1'),
+}
 
 
 def digest(path):

@@ -1,0 +1,29 @@
+# Temporary source build until a compatible mojo-snappy is published.
+package:
+  name: mojo-snappy
+  version: 0.2.1
+
+source:
+  url: https://github.com/idlab-discover/mojo-snappy/archive/a7751a507f5e54e499ed33c40926ae3a3b586021.tar.gz
+  sha256: dabf415157fa7760d801d86e7ea5613e70ca1a48061307508f22aea4a535e078
+
+build:
+  number: 1
+  string: mojo130_1
+  script:
+    - mkdir -p "$PREFIX/lib/mojo"
+    - mojo precompile src/mojo_snappy -o "$PREFIX/lib/mojo/mojo_snappy.mojoc"
+
+requirements:
+  build:
+    - mojo-compiler ==1.3.0
+  run:
+    - mojo-compiler ==1.3.0
+
+about:
+  homepage: https://github.com/idlab-discover/mojo-snappy
+  license: Apache-2.0 AND BSD-3-Clause
+  license_file:
+    - LICENSE
+    - THIRD_PARTY_NOTICES.md
+  summary: Raw Snappy blocks for local Pyroquet builds
