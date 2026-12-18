@@ -20,18 +20,16 @@ struct NewFile(Movable):
     destructor retries cleanup. Process termination can leave staging artifacts.
     """
 
-    var _file: FileHandle
+    var _file: Optional[FileHandle]
     var _destination: String
     var _directory: String
     var _source: String
-    var _finished: Bool
 
     def __init__(out self, path: String) raises:
-        self._file = FileHandle()
+        self._file = None
         self._destination = path
         self._directory = ""
         self._source = ""
-        self._finished = False
         if path.byte_length() == 0 or "\0" in path:
             raise Error("output path must be nonempty and contain no NUL")
         var parent = String(dirname(path))
@@ -45,16 +43,13 @@ struct NewFile(Movable):
             self._file = open(self._source, "w")
         except err:
             self._cleanup()
-            raise err^
+            raise err
 
     def __deinit__(deinit self):
         self._cleanup()
 
     def _cleanup(mut self):
-        try:
-            self._file.close()
-        except:
-            pass
+        self._file = None
         if self._source.byte_length() != 0:
             try:
                 remove(self._source)
@@ -74,15 +69,14 @@ struct NewFile(Movable):
         self.write_all(Span(data))
 
     def write_all(mut self, data: Span[UInt8, _]) raises:
-        if self._finished:
-            raise Error("cannot write after publication")
-        self._file.write_all(data)
+        if not self._file:
+            raise Error("cannot write after closing staged file")
+        self._file.value().write_all(data)
 
     def finish(mut self) raises:
         """Close the staged file and atomically create the destination name."""
-        if self._finished:
-            raise Error("file already published")
-        self._file.close()
+        if not self._file:
+            raise Error("staged file already closed")
+        self._file.take().close()
         link(self._source, self._destination)
-        self._finished = True
         self._cleanup()

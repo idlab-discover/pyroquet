@@ -23,7 +23,7 @@ def _mixed(rows: Int, nullable: Bool = True) raises -> Table:
     var right = empty[DType.uint64]([rows])
     for i in range(rows):
         left.unsafe_ptr()[unsafe_offset=i] = Int64(-i - 1)
-        right.unsafe_ptr()[unsafe_offset=i] = UInt64.MAX - UInt64(i)
+        right.unsafe_ptr()[unsafe_offset=i] = UInt64.max - UInt64(i)
     var columns = List[Column]()
     columns.append(
         Column(NumericColumn[DType.int64](left^, List[UInt8](), "a.b", 0))
@@ -55,7 +55,7 @@ def test_mixed_independent_pages() raises:
         var right = load_numeric[DType.uint64](path, "unsigned")
         for i in range(11):
             assert_equal(left.value(i).value(), Int64(-i - 1))
-            assert_equal(right.value(i).value(), UInt64.MAX - UInt64(i))
+            assert_equal(right.value(i).value(), UInt64.max - UInt64(i))
         assert_equal(table.column(0).numeric[DType.int64]().size(), 11)
 
 
@@ -76,12 +76,12 @@ def test_table_footer_failure_and_collision() raises:
         save_table(path, table)
         var file = open(path, "r")
         var before = file.read_bytes()
-        file.close()
+        file^.close()
         with assert_raises():
             save_table(path, table)
         file = open(path, "r")
         assert_equal(file.read_bytes(), before)
-        file.close()
+        file^.close()
         assert_equal(len(listdir(directory)), 1)
 
 

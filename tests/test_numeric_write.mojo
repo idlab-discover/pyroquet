@@ -110,7 +110,7 @@ def test_writer_failure_cleans_staging() raises:
         )
         var file = open(target, "r")
         var before = file.read_bytes()
-        file.close()
+        file^.close()
         with assert_raises():
             save_numeric[DType.int16](target, column)
         file = open(target, "r")

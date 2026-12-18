@@ -58,8 +58,8 @@ def _typed_dictionary_cases[dtype: DType]() raises:
         dictionary.append(bitcast[dtype](UInt64(0x8000000000000000)))
         dictionary.append(bitcast[dtype](UInt64(0x7FF8123456789ABC)))
     else:
-        dictionary.append(Scalar[dtype].MIN)
-        dictionary.append(Scalar[dtype].MAX)
+        dictionary.append(Scalar[dtype].min)
+        dictionary.append(Scalar[dtype].max)
     var packed = _packed_ids()
     # Validated all-present levels, a 129-ID repeated run, then 65 packed IDs.
     var data: List[UInt8] = [0x84, 3, 1, 2, 0x82, 2, 1]
@@ -323,8 +323,8 @@ def _entry_cases[dtype: DType]() raises:
         for value in bits:
             patterns.append(bitcast[dtype](value))
     else:
-        patterns.append(Scalar[dtype].MIN)
-        patterns.append(Scalar[dtype].MAX)
+        patterns.append(Scalar[dtype].min)
+        patterns.append(Scalar[dtype].max)
         patterns.append(0)
         patterns.append(1)
     var counts: List[Int] = [0, 1, 4097]
@@ -377,21 +377,21 @@ def test_plain_dictionary_entries_all_dtypes_cardinalities_and_bits() raises:
 
 
 def test_plain_entry_lengths_reject_before_writing() raises:
-    var guard = List[UInt32](length=3, fill=42)
+    var sentinels = List[UInt32](length=3, fill=42)
     var bytes: List[UInt8] = [1, 0, 0, 0]
-    var counts: List[Int] = [-1, 0, 2, Int.MAX]
+    var counts: List[Int] = [-1, 0, 2, Int.max]
     for count in counts:
         with assert_raises():
             _ = _plain_dictionary[DType.uint32](bytes, count)
         with assert_raises():
             _decode_plain_values[DType.uint32](
-                bytes, 0, guard.unsafe_ptr().unsafe_offset(1), count
+                bytes, 0, sentinels.unsafe_ptr().unsafe_offset(1), count
             )
-    var starts: List[Int] = [-1, 1, 5, Int.MAX]
+    var starts: List[Int] = [-1, 1, 5, Int.max]
     for start in starts:
         with assert_raises():
             _decode_plain_values[DType.uint32](
-                bytes, start, guard.unsafe_ptr().unsafe_offset(1), 1
+                bytes, start, sentinels.unsafe_ptr().unsafe_offset(1), 1
             )
     for length in range(9):
         if length == 4:
@@ -401,9 +401,9 @@ def test_plain_entry_lengths_reject_before_writing() raises:
             _ = _plain_dictionary[DType.uint32](malformed, 1)
         with assert_raises():
             _decode_plain_values[DType.uint32](
-                malformed, 0, guard.unsafe_ptr().unsafe_offset(1), 1
+                malformed, 0, sentinels.unsafe_ptr().unsafe_offset(1), 1
             )
-    for value in guard:
+    for value in sentinels:
         assert_equal(value, UInt32(42))
 
 
@@ -412,21 +412,21 @@ def test_plain_dictionary_rejects_narrow_entries_before_publication() raises:
     comptime for i in range(len(types)):
         comptime dtype = types[i]
         for side in range(2):
-            var invalid = UInt32(Scalar[dtype].MAX) + 1
+            var invalid = UInt32(Scalar[dtype].max) + 1
             if side == 1:
-                invalid = UInt32(Scalar[dtype].MIN) - 1
+                invalid = UInt32(Scalar[dtype].min) - 1
             var bytes: List[UInt8] = [1, 0, 0, 0]
             for j in range(4):
                 bytes.append(UInt8(invalid >> UInt32(8 * j)))
             with assert_raises():
                 _ = _plain_dictionary[dtype](bytes, 2)
-            var guard = List[Scalar[dtype]](length=4, fill=7)
+            var sentinels = List[Scalar[dtype]](length=4, fill=7)
             with assert_raises():
                 _decode_plain_values[dtype](
-                    bytes, 0, guard.unsafe_ptr().unsafe_offset(1), 2
+                    bytes, 0, sentinels.unsafe_ptr().unsafe_offset(1), 2
                 )
-            assert_equal(guard[0], Scalar[dtype](7))
-            assert_equal(guard[3], Scalar[dtype](7))
+            assert_equal(sentinels[0], Scalar[dtype](7))
+            assert_equal(sentinels[3], Scalar[dtype](7))
 
 
 def main() raises:

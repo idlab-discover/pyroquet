@@ -1,0 +1,32 @@
+# Temporary source build until a compatible NuMojo is published.
+package:
+  name: numojo
+  version: 0.12.0
+
+source:
+  url: https://github.com/Mojo-Numerics-and-Algorithms-group/NuMojo/archive/cc7517d1bbf4601f20df4590b8f23d30819edd7c.tar.gz
+  sha256: fa45e4ce184e328d75a0e9511900eef2890a0f2c2d6f233d22e8747e37bd0a10
+  patches:
+    - signed-values.patch
+
+build:
+  number: 1
+  string: mojo130_cc7517d_1
+  script:
+    - mkdir -p "$PREFIX/lib/mojo"
+    - mojo precompile -I "$PREFIX/lib/mojo" numojo -o "$PREFIX/lib/mojo/numojo.mojoc"
+
+requirements:
+  build:
+    - mojo-compiler ==1.3.0
+  host:
+    - max-core ==26.8.0
+  run:
+    - mojo-compiler ==1.3.0
+    - max-core ==26.8.0
+
+about:
+  homepage: https://github.com/Mojo-Numerics-and-Algorithms-group/NuMojo
+  license: Apache-2.0 WITH LLVM-exception
+  license_file: LICENSE
+  summary: NuMojo for local Pyroquet builds

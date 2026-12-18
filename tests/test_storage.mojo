@@ -36,7 +36,7 @@ def test_destroy_elements_once_after_last_owner() raises:
 def retained_slice() raises -> FrozenBuffer[UInt32]:
     var builder = BufferBuilder[UInt32](128)
     builder.append(0)
-    builder.append(UInt32.MAX)
+    builder.append(UInt32.max)
     builder.append(2147483648)
     var frozen = builder^.freeze()
     return frozen.slice(1, 2)
@@ -46,7 +46,7 @@ def test_retained_owner_and_borrow() raises:
     # Builder and original handle have both been destroyed on return.
     var values = retained_slice()
     assert_equal(len(values), 2)
-    assert_equal(values[0], UInt32.MAX)
+    assert_equal(values[0], UInt32.max)
     assert_equal(values[1], UInt32(2147483648))
     var shared = values.copy()
     var borrowed = values.view()
@@ -61,7 +61,7 @@ def test_retained_owner_and_borrow() raises:
 
 
 def test_freeze_moves_list_allocation() raises:
-    var values: List[UInt32] = [0, 2147483648, UInt32.MAX]
+    var values: List[UInt32] = [0, 2147483648, UInt32.max]
     var address = Int(values.unsafe_ptr())
     var frozen = FrozenBuffer(values^)
     assert_equal(Int(frozen.view().unsafe_ptr()), address)
@@ -82,9 +82,9 @@ def test_initialized_length_and_ranges() raises:
     with assert_raises():
         _ = frozen.slice(0, 2)
     with assert_raises():
-        _ = frozen.slice(Int.MAX, 1)
+        _ = frozen.slice(Int.max, 1)
     with assert_raises():
-        _ = frozen.slice(1, Int.MAX)
+        _ = frozen.slice(1, Int.max)
     with assert_raises():
         _ = frozen.slice(0, -1)
     with assert_raises():

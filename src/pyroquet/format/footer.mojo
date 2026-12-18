@@ -108,7 +108,7 @@ def parse_footer(
                 var count = _struct_list(reader, field)
                 for _ in range(count):
                     var group_rows = _row_group_rows(reader)
-                    if group_rows > Int64.MAX - total_rows:
+                    if group_rows > Int64.max - total_rows:
                         raise Error("Parquet row count overflow")
                     total_rows += group_rows
                     groups.append(group_rows)
@@ -141,7 +141,7 @@ def _read_footer_bytes_from_file(
     """
     limits.validate()
     var size = file.seek(0, 2)
-    if size < 12 or size > UInt64(Int.MAX):
+    if size < 12 or size > UInt64(Int.max):
         raise Error(path + ": invalid Parquet file size")
     _ = file.seek(0)
     var magic = file.read_bytes(4)

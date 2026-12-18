@@ -66,7 +66,7 @@ def test_constructor_invariants() raises:
     with assert_raises():
         _ = EnumColumn(
             StringColumn(BinaryColumn([0], List[UInt8]())),
-            indices([UInt32.MAX]),
+            indices([UInt32.max]),
         )
     var labels = StringBuilder()
     labels.append("unused")
@@ -128,9 +128,9 @@ def test_overflow_and_cardinality_without_allocating() raises:
     with assert_raises():
         _enum_cardinality(0, 4294967297)
     with assert_raises():
-        _ = _enum_overhead(Int.MAX, Int.MAX)
+        _ = _enum_overhead(Int.max, Int.max)
     with assert_raises():
-        _ = _enum_overhead((Int.MAX - 8) // 4, Int.MAX)
+        _ = _enum_overhead((Int.max - 8) // 4, Int.max)
     assert_equal(_enum_overhead(8, 41), 41)
 
 

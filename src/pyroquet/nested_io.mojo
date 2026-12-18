@@ -430,7 +430,7 @@ def _scan_leaf(
                     ):
                         raise Error("Indexed/V2 pages cannot split a row")
                 if is_element:
-                    if children == Int.MAX:
+                    if children == Int.max:
                         raise Error("Nested child count overflow")
                     children += 1
                     _ = _leaf_overhead(
@@ -601,7 +601,7 @@ def _read_binary(
     var builder = BinaryBuilder(arena_budget, width)
     var enum_builder = EnumBuilder(
         count if kind == SchemaNode.ENUM else 0,
-        arena_budget + _enum_overhead(count, Int.MAX) if kind
+        arena_budget + _enum_overhead(count, Int.max) if kind
         == SchemaNode.ENUM else 8,
     )
     var bitmap = List[UInt8]()

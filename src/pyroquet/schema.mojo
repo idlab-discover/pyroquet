@@ -178,7 +178,7 @@ struct Schema(Copyable, Movable, Sized):
 
     def _node_ref(
         self, index: Int
-    ) raises -> ref[origin_of(self._nodes._owner)] SchemaNode:
+    ) raises -> ref[ImmOrigin(origin_of(self._nodes._owner[][0]))] SchemaNode:
         """Borrow a checked node from the immutable backing storage."""
         if index < 0 or index >= len(self):
             raise Error("Buffer range outside initialized length")

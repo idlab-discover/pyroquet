@@ -40,13 +40,10 @@ struct FrozenBuffer[T: Copyable & Deinitable](Copyable, Movable, Sized):
         result._length = length
         return result^
 
-    def view(self) -> Span[Self.T, origin_of(self._owner)]:
+    def view(self) -> ImmSpan[Self.T, origin_of(self._owner[][0])]:
         """Borrow initialized values; the compiler ties the view to this handle.
         """
-        return Span[Self.T, origin_of(self._owner)](
-            unsafe_ptr=self._owner[].unsafe_ptr().as_imm(),
-            length=len(self._owner[]),
-        )[self._offset : self._offset + self._length]
+        return self._owner[][self._offset : self._offset + self._length]
 
     def clone(self) -> Self:
         var values = List[Self.T]()

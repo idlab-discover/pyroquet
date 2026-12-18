@@ -7,8 +7,8 @@ Read, edit and write Parquet files in Mojo. Pyroquet loads numeric columns into
 can work on their values in place and save the result to a new file.
 
 The library runs in Mojo, with no Python runtime dependency. Snappy is native
-Mojo; GZIP and ZSTD use their C codec libraries. Version **0.2.0** targets
-**Linux x86-64 and Mojo 1.2.0**.
+Mojo; GZIP and ZSTD use their C codec libraries. This checkout targets
+**Linux x86-64, Mojo 1.3.0 and MAX core 26.8.0**.
 
 ## Get started
 
@@ -18,13 +18,13 @@ Install Git, Python 3, [Pixi](https://pixi.sh) **0.80.0** and
 ```sh
 git clone https://github.com/idlab-discover/pyroquet.git
 cd pyroquet
-git checkout v0.2.0
 python3 tools/bootstrap.py
 pixi run --locked package
 ```
 
-The bootstrap script installs the pinned toolchain, packaged Mojo dependencies,
-and development readers. Existing environments are checked against the pins.
+The bootstrap script installs the pinned toolchain and development readers.
+Pixi builds NuMojo and mojo-snappy from checksum-pinned sources.
+Existing environments are checked against the pins.
 
 The release workflow builds a Conda package and attaches it to a draft GitHub
 release after qualification. See [building and distribution](docs/distribution.md)
@@ -106,7 +106,7 @@ fully; those outcomes remain documented nonpasses. Read the
 
 - [Format and API contracts](docs/format-and-api.md): types, nesting, mutation, memory budgets and file writing.
 - [Building and distribution](docs/distribution.md): source dependencies, packages and CI.
-- [0.2.0 release notes](docs/release-0.2.0.md): Mojo 1.2 and MAX 26.7 toolchain.
+- [0.2.0 release notes](docs/release-0.2.0.md): Mojo 1.3 and MAX 26.8 toolchain.
 - [0.1.1 release notes](docs/release-0.1.1.md): mojo-snappy 0.2.0 update.
 - [0.1.0 release notes](docs/release-0.1.0.md): release scope and limitations.
 

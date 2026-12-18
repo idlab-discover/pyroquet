@@ -15,11 +15,11 @@ def _enum_cardinality(count: Int, max_labels: Int = 4294967296) raises:
 
 
 def _enum_overhead(rows: Int, budget: Int) raises -> Int:
-    if rows < 0 or budget < 0 or rows > (Int.MAX - 8) // 4:
+    if rows < 0 or budget < 0 or rows > (Int.max - 8) // 4:
         raise Error("Invalid ENUM row count or allocation overflow")
     var bitmap = rows // 8 + Int(rows % 8 != 0)
     var indices = rows * 4
-    if bitmap > Int.MAX - 8 - indices:
+    if bitmap > Int.max - 8 - indices:
         raise Error("ENUM allocation overflow")
     var overhead = indices + bitmap + 8
     if overhead > budget:
@@ -128,10 +128,11 @@ struct EnumColumn(Movable, Sized):
     def indices(
         self,
     ) -> EnumIndices[
-        origin_of(self._indices._values), origin_of(self._indices._validity)
+        origin_of(self._indices._values), origin_of(self._indices._validity[0])
     ]:
         return EnumIndices[
-            origin_of(self._indices._values), origin_of(self._indices._validity)
+            origin_of(self._indices._values),
+            origin_of(self._indices._validity[0]),
         ](
             Span(
                 unsafe_ptr=self._indices.values().unsafe_ptr(), length=len(self)

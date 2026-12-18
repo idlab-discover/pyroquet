@@ -254,7 +254,7 @@ def read_page_header(
     payload_offset on success. Caller must supply bounds validated for this file.
     """
     limits.validate()
-    if offset < 4 or chunk_end <= offset or chunk_end > Int64(Int.MAX):
+    if offset < 4 or chunk_end <= offset or chunk_end > Int64(Int.max):
         raise Error("Invalid page/chunk range")
     var count = limits.max_header_bytes
     if Int64(count) > chunk_end - offset:

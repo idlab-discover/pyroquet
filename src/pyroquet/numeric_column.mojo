@@ -60,7 +60,7 @@ struct NumericColumn[dtype: DType](Movable):
         handle.flags.WRITEABLE = True
         return handle^
 
-    def validity(self) -> Span[UInt8, origin_of(self._validity)]:
+    def validity(self) -> Span[UInt8, origin_of(self._validity[0])]:
         """LSB-first packed validity; empty means all valid."""
         return Span(self._validity)
 

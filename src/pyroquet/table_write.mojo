@@ -173,7 +173,7 @@ def save_table(
     var footer = _table_footer(
         fields, rows, chunks, group_count, options.max_metadata_bytes
     )
-    if Int64(len(footer)) + 8 > Int64.MAX - offset:
+    if Int64(len(footer)) + 8 > Int64.max - offset:
         raise Error("Output file offset overflow")
     file.write_all(footer)
     var trailer = List[UInt8]()

@@ -54,22 +54,22 @@ def test_nested_distinctions() raises:
 
 def test_bad_structures() raises:
     with assert_raises():
-        var s = NestedStructure(2, [UInt8(255)])
+        _ = NestedStructure(2, [UInt8(255)])
     with assert_raises():
-        var s = NestedStructure(2, [], [0, 2, 1])
+        _ = NestedStructure(2, [], [0, 2, 1])
     with assert_raises():
-        var s = NestedStructure(1, [UInt8(0)], [0, 1])
+        _ = NestedStructure(1, [UInt8(0)], [0, 1])
     with assert_raises():
-        var s = NestedStructure(1, [], [1, 1])
+        _ = NestedStructure(1, [], [1, 1])
     with assert_raises():
-        var s = Schema(
+        _ = Schema(
             [
                 SchemaNode("root", SchemaNode.GROUP, -1),
                 SchemaNode("l", SchemaNode.LIST, 0),
             ]
         )
     with assert_raises():
-        var s = Schema(
+        _ = Schema(
             [
                 SchemaNode("root", SchemaNode.GROUP, -1),
                 SchemaNode("l", SchemaNode.LIST, 0),
@@ -86,9 +86,7 @@ def test_required_and_parent_validity() raises:
                 SchemaNode("s", SchemaNode.GROUP, 0),
             ]
         )
-        var table = NestedTable(
-            schema^, [], [NestedStructure(1, [UInt8(0)])], 1
-        )
+        _ = NestedTable(schema^, [], [NestedStructure(1, [UInt8(0)])], 1)
     with assert_raises():
         var schema = Schema(
             [
@@ -100,9 +98,7 @@ def test_required_and_parent_validity() raises:
         var values = empty[DType.int32]([1])
         values.unsafe_ptr()[unsafe_offset=0] = 7
         var leaf = Column(NumericColumn(values^, List[UInt8](), "x", 0))
-        var table = NestedTable(
-            schema^, [leaf^], [NestedStructure(1, [UInt8(0)])], 1
-        )
+        _ = NestedTable(schema^, [leaf^], [NestedStructure(1, [UInt8(0)])], 1)
 
 
 def test_binary_validity_is_not_length() raises:
@@ -133,9 +129,7 @@ def test_noncanonical_logical_element_name() raises:
         )
         var values = empty[DType.int32]([0])
         var leaf = Column(NumericColumn(values^, List[UInt8](), "x", 0))
-        var table = NestedTable(
-            schema^, [leaf^], [NestedStructure(0, [], [0])], 0
-        )
+        _ = NestedTable(schema^, [leaf^], [NestedStructure(0, [], [0])], 0)
 
 
 def main() raises:

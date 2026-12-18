@@ -34,7 +34,7 @@ struct _PlainBinaryValues[origin: ImmOrigin](Copyable, Movable):
         """Check exact framing and return the arena size before copying."""
         if count < 0 or self._width < 0 or max_bytes < 0:
             raise Error("Invalid binary payload limits")
-        if count >= Int.MAX // 8:
+        if count >= Int.max // 8:
             raise Error("Binary offset allocation overflow")
         var size = len(self._data)
         if self._width != 0:

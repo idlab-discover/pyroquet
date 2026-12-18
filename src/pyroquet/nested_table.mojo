@@ -31,7 +31,7 @@ struct NestedStructure(Copyable, Movable):
             if size % 8 and validity[len(validity) - 1] >> UInt8(size % 8):
                 raise Error("Nonzero nested validity padding")
         if len(offsets) != 0:
-            if size == Int.MAX or len(offsets) != size + 1 or offsets[0] != 0:
+            if size == Int.max or len(offsets) != size + 1 or offsets[0] != 0:
                 raise Error("Invalid LIST offsets")
             for i in range(size):
                 if offsets[i] < 0 or offsets[i + 1] < offsets[i]:
@@ -69,7 +69,7 @@ struct NestedStructure(Copyable, Movable):
     def retained_bytes(self) raises -> Int:
         if (
             len(self._offsets)
-            > (Int.MAX - len(self._validity)) // size_of[Int]()
+            > (Int.max - len(self._validity)) // size_of[Int]()
         ):
             raise Error("Nested storage size overflow")
         return len(self._validity) + len(self._offsets) * size_of[Int]()

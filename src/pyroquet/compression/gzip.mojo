@@ -1,21 +1,22 @@
 """RFC 1952 streams through the Linux LP64 zlib C ABI, loaded only on use."""
 from std.ffi import OwnedDLHandle, c_int, c_uint, c_ulong, c_char
 from std.sys import size_of, align_of
+from ._library import open_codec
 
 
 @fieldwise_init
 struct _ZStream(Movable):
-    var next_in: OptionalPointer[UInt8, ImmUntrackedOrigin]
+    var next_in: Optional[Pointer[UInt8, ImmUntrackedOrigin]]
     var avail_in: c_uint
     var total_in: c_ulong
-    var next_out: OptionalPointer[UInt8, MutUntrackedOrigin]
+    var next_out: Optional[Pointer[UInt8, MutUntrackedOrigin]]
     var avail_out: c_uint
     var total_out: c_ulong
-    var msg: OptionalPointer[UInt8, MutUntrackedOrigin]
-    var state: OptionalPointer[UInt8, MutUntrackedOrigin]
-    var zalloc: OptionalPointer[UInt8, MutUntrackedOrigin]
-    var zfree: OptionalPointer[UInt8, MutUntrackedOrigin]
-    var opaque: OptionalPointer[UInt8, MutUntrackedOrigin]
+    var msg: Optional[Pointer[UInt8, MutUntrackedOrigin]]
+    var state: Optional[Pointer[UInt8, MutUntrackedOrigin]]
+    var zalloc: Optional[Pointer[UInt8, MutUntrackedOrigin]]
+    var zfree: Optional[Pointer[UInt8, MutUntrackedOrigin]]
+    var opaque: Optional[Pointer[UInt8, MutUntrackedOrigin]]
     var data_type: c_int
     var adler: c_ulong
     var reserved: c_ulong
@@ -24,7 +25,7 @@ struct _ZStream(Movable):
 def _library() raises -> OwnedDLHandle:
     comptime assert size_of[_ZStream]() == 112
     comptime assert align_of[_ZStream]() == 8
-    var library = OwnedDLHandle("libz.so.1")
+    var library = open_codec("libz.so.1")
     var flags = library.get_function[c_ulong]("zlibCompileFlags")
     # zlib encodes the sizes of uInt, uLong, pointers, and z_off_t in pairs.
     var abi_flags = flags()

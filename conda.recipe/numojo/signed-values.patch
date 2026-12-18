@@ -1,0 +1,18 @@
+--- a/numojo/routines/io/formatting.mojo
++++ b/numojo/routines/io/formatting.mojo
+@@ -578 +578,2 @@
+-        result = "-" + result
++        var signed_value = "-" + result
++        result = signed_value^
+@@ -590 +591,2 @@
+-        result = "+" + result
++        var signed_value = "+" + result
++        result = signed_value^
+@@ -717 +719,2 @@
+-            formatted = "+" + formatted
++            var signed_value = "+" + formatted
++            formatted = signed_value^
+@@ -789 +792,2 @@
+-            re_str = "+" + re_str
++            var signed_value = "+" + re_str
++            re_str = signed_value^

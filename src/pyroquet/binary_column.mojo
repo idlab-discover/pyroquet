@@ -78,7 +78,7 @@ struct BinaryColumn(Copyable, Movable, Sized):
 
     def value(
         self, index: Int
-    ) raises -> Span[UInt8, origin_of(self._bytes._owner)]:
+    ) raises -> ImmSpan[UInt8, origin_of(self._bytes._owner[][0])]:
         """Borrow a present raw value; null access raises instead of returning empty.
         """
         if not self.is_valid(index):
@@ -137,7 +137,7 @@ struct BinaryBuilder(Movable, Sized):
         self._offsets.append(len(self._bytes))
 
     def _append_row(mut self, present: Bool) raises:
-        if len(self._offsets) >= Int.MAX // 8:
+        if len(self._offsets) >= Int.max // 8:
             raise Error("Binary offset allocation overflow")
         var row = len(self)
         if row % 8 == 0:

@@ -37,7 +37,7 @@ def test_fixed_binary_wire() raises:
     var decoded = decode_plain_binary(wire, 2, fixed_width=2)
     assert_equal(decoded.value(1)[0], UInt8(128))
     with assert_raises():
-        _ = decode_plain_binary(wire, Int.MAX, fixed_width=2)
+        _ = decode_plain_binary(wire, Int.max, fixed_width=2)
     with assert_raises():
         _ = decode_plain_binary(wire, 1, fixed_width=3)
 

@@ -148,7 +148,7 @@ struct CompactReader(Movable):
 
     def _integer(mut self, bits: Int) raises -> Int64:
         var raw = self._varint(bits)
-        var sign = UInt64.MAX if (raw & 1) != 0 else UInt64(0)
+        var sign = UInt64.max if (raw & 1) != 0 else UInt64(0)
         return bitcast[DType.int64]((raw >> 1) ^ sign)
 
     def read_byte(mut self) raises -> Int8:
@@ -184,7 +184,7 @@ struct CompactReader(Movable):
 
     def _take_bytes(
         mut self, size: Int
-    ) raises -> Span[UInt8, ImmOrigin(origin_of(self._data))]:
+    ) raises -> Span[UInt8, ImmOrigin(origin_of(self._data[0]))]:
         var start = self._pos
         self._advance(size)
         return Span(self._data)[start : self._pos]
@@ -366,7 +366,7 @@ struct CompactWriter(Movable):
 
     def write_i64(mut self, value: Int64) raises:
         var raw = bitcast[DType.uint64](value)
-        var sign = UInt64.MAX if value < 0 else UInt64(0)
+        var sign = UInt64.max if value < 0 else UInt64(0)
         self._varint((raw << 1) ^ sign)
 
     def write_i32(mut self, value: Int32) raises:

@@ -142,7 +142,7 @@ def _write_binary_chunk(
         var raw_size = _write_page(
             file, bytes^, page_rows, page_nulls, level_bytes, options, offset
         )
-        if raw_size > Int64.MAX - uncompressed_size:
+        if raw_size > Int64.max - uncompressed_size:
             raise Error("Uncompressed row-group size overflow")
         uncompressed_size += raw_size
         written += page_rows
