@@ -28,7 +28,7 @@ def test_fixture_cohorts_and_exact_budget() raises:
                     bytes += table.structure(i).retained_bytes()
                 else:
                     ref leaf = table.leaf(table.leaf_index(i))
-                    bytes += _leaf_overhead(kind, leaf.size(), Int.MAX)
+                    bytes += _leaf_overhead(kind, leaf.size(), Int.max)
                     if (
                         kind == SchemaNode.BINARY
                         or kind == SchemaNode.FIXED_BINARY

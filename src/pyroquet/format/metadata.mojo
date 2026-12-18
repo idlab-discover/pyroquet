@@ -426,7 +426,7 @@ def _group(mut r: CompactReader) raises -> RowGroup:
 
 
 def _add(a: Int64, b: Int64) raises -> Int64:
-    if b > Int64.MAX - a:
+    if b > Int64.max - a:
         raise Error("Parquet metadata total overflow")
     return a + b
 

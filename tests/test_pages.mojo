@@ -214,7 +214,7 @@ def test_dictionary_index_crc_and_unknown_fields() raises:
     assert_equal(index.num_values, -1)
     var crc = parse_page_header(_crc())
     assert_true(crc.has_crc)
-    assert_equal(crc.crc, Int32.MIN)
+    assert_equal(crc.crc, Int32.min)
     var future = parse_page_header(_unknown())
     assert_equal(future.page_type, 0)
 

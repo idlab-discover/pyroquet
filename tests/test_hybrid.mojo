@@ -142,15 +142,15 @@ def test_malformed_runs() raises:
 def test_invalid_bounds_and_unfinished() raises:
     var data = List[UInt8]()
     with assert_raises():
-        var decoder = _HybridDecoder(data[:], -1, 0, 0, 0)
+        _ = _HybridDecoder(data[:], -1, 0, 0, 0)
     with assert_raises():
-        var decoder = _HybridDecoder(data[:], 2, 1, 0, 0)
+        _ = _HybridDecoder(data[:], 2, 1, 0, 0)
     with assert_raises():
-        var decoder = _HybridDecoder(data[:], 0, 0, 33, 0)
+        _ = _HybridDecoder(data[:], 0, 0, 33, 0)
     with assert_raises():
-        var decoder = _HybridDecoder(data[:], 0, 0, -1, 0)
+        _ = _HybridDecoder(data[:], 0, 0, -1, 0)
     with assert_raises():
-        var decoder = _HybridDecoder(data[:], 0, 0, 0, -1)
+        _ = _HybridDecoder(data[:], 0, 0, 0, -1)
     with assert_raises():
         _ = _HybridDecoder(data[:], 0, 1, 1, 1)
     with assert_raises():
@@ -243,7 +243,7 @@ def test_batch_capacity_alignment_padding_and_destination_guards() raises:
         if width < 32:
             mask = (UInt32(1) << UInt32(width)) - 1
         for i in range(144):
-            # Include the largest representable value, including UInt32.MAX.
+            # Include the largest representable value, including UInt32.max.
             expected.append(
                 mask if i % 7 == 0 else UInt32(i) * UInt32(0x13579BDF) & mask
             )

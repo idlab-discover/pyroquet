@@ -81,13 +81,13 @@ def _plain_value[
             return bitcast[dtype](bits)
         elif dtype.is_signed():
             var signed = bitcast[DType.int32](bits)
-            if signed < Int32(Scalar[dtype].MIN) or signed > Int32(
-                Scalar[dtype].MAX
+            if signed < Int32(Scalar[dtype].min) or signed > Int32(
+                Scalar[dtype].max
             ):
                 raise Error("PLAIN integer outside declared narrow range")
             return signed.cast[dtype]()
         else:
-            if bits > UInt32(Scalar[dtype].MAX):
+            if bits > UInt32(Scalar[dtype].max):
                 raise Error("PLAIN integer outside declared narrow range")
             return bits.cast[dtype]()
 
@@ -272,13 +272,13 @@ def _delta_value[dtype: DType](bits: UInt64) raises -> Scalar[dtype]:
         return bitcast[dtype](UInt32(bits))
     elif dtype.is_signed():
         var signed = bitcast[DType.int32](UInt32(bits))
-        if signed < Int32(Scalar[dtype].MIN) or signed > Int32(
-            Scalar[dtype].MAX
+        if signed < Int32(Scalar[dtype].min) or signed > Int32(
+            Scalar[dtype].max
         ):
             raise Error("Delta integer outside declared narrow range")
         return signed.cast[dtype]()
     else:
-        if bits > UInt64(Scalar[dtype].MAX):
+        if bits > UInt64(Scalar[dtype].max):
             raise Error("Delta integer outside declared narrow range")
         return bits.cast[dtype]()
 

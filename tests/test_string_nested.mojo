@@ -109,7 +109,7 @@ def test_nested_string_roundtrip_and_projection() raises:
             )
             for leaf in range(2):
                 budget += _leaf_overhead(
-                    SchemaNode.STRING, loaded.leaf(leaf).size(), Int.MAX
+                    SchemaNode.STRING, loaded.leaf(leaf).size(), Int.max
                 )
                 budget += loaded.leaf(leaf).string().binary().byte_size()
             _ = load_nested_table(path, max_output_bytes=budget)

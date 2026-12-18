@@ -136,9 +136,9 @@ def test_mixed_numeric_borrows() raises:
             SchemaNode(name, SchemaNode.numeric_kind[dtype](), 0, True)
         )
         var values = empty[dtype]([3])
-        values.unsafe_ptr()[unsafe_offset=0] = Scalar[dtype].MAX
+        values.unsafe_ptr()[unsafe_offset=0] = Scalar[dtype].max
         values.unsafe_ptr()[unsafe_offset=1] = 0
-        values.unsafe_ptr()[unsafe_offset=2] = Scalar[dtype].MIN
+        values.unsafe_ptr()[unsafe_offset=2] = Scalar[dtype].min
         var validity: List[UInt8] = [5]
         # Preserve only integer addresses across moves, never escaped pointers.
         value_addresses.append(Int(values.unsafe_ptr()))
@@ -163,11 +163,11 @@ def test_mixed_numeric_borrows() raises:
         assert_equal(table.schema().node(i + 1).dtype(), dtype)
         assert_true(table.schema().node(i + 1).nullable())
         assert_equal(
-            table.column(i).numeric[dtype]().value(0).value(), Scalar[dtype].MAX
+            table.column(i).numeric[dtype]().value(0).value(), Scalar[dtype].max
         )
         assert_true(not table.column(i).numeric[dtype]().value(1))
         assert_equal(
-            table.column(i).numeric[dtype]().value(2).value(), Scalar[dtype].MIN
+            table.column(i).numeric[dtype]().value(2).value(), Scalar[dtype].min
         )
         assert_equal(table.column(i).null_count(), 1)
     with assert_raises():

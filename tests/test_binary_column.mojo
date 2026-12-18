@@ -44,7 +44,7 @@ def test_invalid_offsets_and_validity() raises:
     with assert_raises():
         _ = BinaryColumn([0, -1], List[UInt8]())
     with assert_raises():
-        _ = BinaryColumn([0, Int.MAX], List[UInt8]())
+        _ = BinaryColumn([0, Int.max], List[UInt8]())
     with assert_raises():
         _ = BinaryColumn([0, 0], [1])
     with assert_raises():

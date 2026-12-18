@@ -222,8 +222,8 @@ def _table_footer[origin: ImmOrigin](
             var chunk = chunks[g * len(fields) + c]
             _write_chunk(writer, fields[c], chunk)
             if (
-                chunk.uncompressed_size > Int64.MAX - raw_size
-                or chunk.size > Int64.MAX - stored_size
+                chunk.uncompressed_size > Int64.max - raw_size
+                or chunk.size > Int64.max - stored_size
             ):
                 raise Error("Row-group byte size overflow")
             raw_size += chunk.uncompressed_size

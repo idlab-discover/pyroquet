@@ -139,7 +139,7 @@ def _write_page(
         repetition_bytes,
     )
     var size = Int64(len(header)) + Int64(stored_size)
-    if size > Int64.MAX - offset:
+    if size > Int64.max - offset:
         raise Error("Output file offset overflow")
     file.write_all(header)
     if is_compressed:

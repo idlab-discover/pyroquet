@@ -9,7 +9,7 @@ from numojo.routines.creation import empty
 
 def table() raises -> Table:
     var values = empty[DType.uint64]([1])
-    values.unsafe_ptr()[unsafe_offset=0] = UInt64.MAX
+    values.unsafe_ptr()[unsafe_offset=0] = UInt64.max
     var column = Column(NumericColumn(values^, List[UInt8](), "x", 0))
     return Table(Schema([SchemaNode("root", SchemaNode.GROUP, -1),
                         SchemaNode("x", SchemaNode.UINT64, 0)]), [column^], 1)

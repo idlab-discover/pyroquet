@@ -118,7 +118,7 @@ def test_nested_enum_roundtrip_and_projection() raises:
             )
             for leaf in range(2):
                 budget += _leaf_overhead(
-                    SchemaNode.ENUM, loaded.leaf(leaf).size(), Int.MAX
+                    SchemaNode.ENUM, loaded.leaf(leaf).size(), Int.max
                 )
                 budget += (
                     loaded.leaf(leaf).enumeration().dictionary_byte_size() - 8
@@ -317,7 +317,7 @@ def test_enum_nested_parent_validity_and_compact_budget() raises:
         remove(path)
     save_nested_table(path, table, TableWriteOptions(row_group_rows=7))
     var budget = (
-        _leaf_overhead(SchemaNode.ENUM, 100, Int.MAX)
+        _leaf_overhead(SchemaNode.ENUM, 100, Int.max)
         + table.leaf(0).enumeration().dictionary_byte_size()
         - 8
         + 13

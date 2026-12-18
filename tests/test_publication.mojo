@@ -36,7 +36,7 @@ def test_publish_complete_bytes() raises:
         assert_true(exists(target))
         var file = open(target, "r")
         assert_equal(file.read_bytes(), [UInt8(1), 2, 3, 4])
-        file.close()
+        file^.close()
         assert_equal(len(listdir(directory)), 1)
         with assert_raises():
             output.write_all([UInt8(5)])
@@ -56,12 +56,12 @@ def test_existing_file_unchanged() raises:
         var file = open(target, "w")
         var bytes: List[UInt8] = [7, 8]
         file.write_all(bytes[:])
-        file.close()
+        file^.close()
         with assert_raises():
             _collision(target)
         var check = open(target, "r")
         assert_equal(check.read_bytes(), [UInt8(7), 8])
-        check.close()
+        check^.close()
         assert_equal(len(listdir(directory)), 1)
 
 
@@ -92,9 +92,13 @@ def test_competing_publications() raises:
         first.finish()
         with assert_raises():
             second.finish()
+        with assert_raises():
+            second.write_all([UInt8(3)])
+        with assert_raises():
+            second.finish()
         var check = open(target, "r")
         assert_equal(check.read_bytes(), [UInt8(1)])
-        check.close()
+        check^.close()
 
 
 def _raise_during_write(path: String) raises:
@@ -118,18 +122,18 @@ def test_publish_empty_file() raises:
         output.finish()
         var file = open(target, "r")
         assert_equal(len(file.read_bytes()), 0)
-        file.close()
+        file^.close()
         assert_equal(len(listdir(directory)), 1)
 
 
 def test_invalid_paths() raises:
     with TestDirectory() as directory:
         with assert_raises():
-            var output = NewFile("")
+            _ = NewFile("")
         with assert_raises():
-            var output = NewFile(directory + "/missing/file")
+            _ = NewFile(directory + "/missing/file")
         with assert_raises():
-            var output = NewFile(directory + "/bad\0suffix")
+            _ = NewFile(directory + "/bad\0suffix")
         assert_equal(len(listdir(directory)), 0)
 
 

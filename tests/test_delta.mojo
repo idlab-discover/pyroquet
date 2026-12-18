@@ -66,7 +66,7 @@ def test_constant_decreasing_multiblock_and_wrapping() raises:
     wide.finish()
     data = _constant(4, 1, 2)
     var wide_wrapped = _delta_decoder[64](data, 0, len(data), 4)
-    assert_equal(wide_wrapped.next(), UInt64.MAX)
+    assert_equal(wide_wrapped.next(), UInt64.max)
     for i in range(3):
         assert_equal(wide_wrapped.next(), UInt64(i))
     wide_wrapped.finish()
@@ -96,7 +96,7 @@ def test_all_widths_arbitrary_padding_and_minimum_wrap() raises:
     for width in range(65):
         var data = _packed(width)
         var decoder = _delta_decoder[64](data, 0, len(data), 3)
-        var mask = UInt64.MAX
+        var mask = UInt64.max
         if width < 64:
             mask = (UInt64(1) << UInt64(width)) - 1
         assert_equal(decoder.next(), UInt64(0))

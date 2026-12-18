@@ -294,7 +294,7 @@ def test_narrow_plain_still_rejects_out_of_range_all_present() raises:
         var values = empty[dtype]([1])
         var bitmap: List[UInt8] = [0]
         var body: List[UInt8] = [2, 1]
-        _append_bits(body, UInt64(Scalar[dtype].MAX) + 1, 4)
+        _append_bits(body, UInt64(Scalar[dtype].max) + 1, 4)
         with assert_raises():
             _ = _decode_numeric_page[dtype](
                 body,

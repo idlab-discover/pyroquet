@@ -289,8 +289,8 @@ def _nested_chunk(
             repetition_bytes,
         )
         if (
-            page_raw > Int64.MAX - raw
-            or Int64(page_entries) > Int64.MAX - entries
+            page_raw > Int64.max - raw
+            or Int64(page_entries) > Int64.max - entries
         ):
             raise Error("Nested column chunk size/count overflow")
         raw += page_raw
@@ -425,8 +425,8 @@ def _nested_footer(
             writer.end_struct()
             writer.end_struct()
             if (
-                chunk.uncompressed_size > Int64.MAX - raw
-                or chunk.size > Int64.MAX - stored
+                chunk.uncompressed_size > Int64.max - raw
+                or chunk.size > Int64.max - stored
             ):
                 raise Error("Nested row-group size overflow")
             raw += chunk.uncompressed_size
@@ -522,7 +522,7 @@ def save_nested_table(
     var footer = _nested_footer(
         schema, leaves, settings, chunks, table.num_rows(), options
     )
-    if Int64(len(footer)) + 8 > Int64.MAX - offset:
+    if Int64(len(footer)) + 8 > Int64.max - offset:
         raise Error("Output file offset overflow")
     file.write_all(footer)
     var trailer = List[UInt8]()

@@ -18,7 +18,7 @@ def string_table() raises -> NestedTable:
 
 def table() raises -> NestedTable:
     var values = empty[DType.uint64]([1])
-    values.unsafe_ptr()[unsafe_offset=0] = UInt64.MAX
+    values.unsafe_ptr()[unsafe_offset=0] = UInt64.max
     var column = Column(NumericColumn(values^, List[UInt8](), "x", 0))
     return NestedTable(Schema([SchemaNode("root", SchemaNode.GROUP, -1),
                         SchemaNode("s", SchemaNode.GROUP, 0),

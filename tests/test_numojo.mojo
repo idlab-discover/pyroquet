@@ -66,7 +66,7 @@ def test_direct_allocation_and_returned_lifetime() raises:
     assert_equal(Int(moved.values().unsafe_ptr()), address)
     assert_equal(moved.value(0).value(), UInt32(0))
     assert_false(Bool(moved.value(1)))
-    assert_equal(moved.value(2).value(), UInt32.MAX)
+    assert_equal(moved.value(2).value(), UInt32.max)
     assert_equal(moved.values().unsafe_ptr()[unsafe_offset=1], UInt32(0))
     assert_equal(moved.validity()[0], UInt8(5))
     assert_equal(moved.null_count(), 1)
@@ -126,7 +126,7 @@ def test_required_plain_and_exact_length() raises:
         0,
     )
     assert_equal(values.unsafe_ptr()[unsafe_offset=0], UInt32(2147483648))
-    assert_equal(values.unsafe_ptr()[unsafe_offset=1], UInt32.MAX)
+    assert_equal(values.unsafe_ptr()[unsafe_offset=1], UInt32.max)
     bytes.append(0)
     with assert_raises():
         _ = _decode_numeric_page[DType.uint32](

@@ -54,6 +54,7 @@ def test_literal_fields_and_nested_id_reset() raises:
     field = reader.next_field()
     assert_true(not field.boolean())
     field = reader.next_field()
+    assert_equal(field.kind, CompactType.BINARY)
     assert_equal(reader.read_binary(), [UInt8(97), 0, 255])
     field = reader.next_field()
     assert_equal(field.field_id, 20)
@@ -85,12 +86,12 @@ def test_literal_fields_and_nested_id_reset() raises:
 
 def test_integer_extrema_and_signed_byte() raises:
     var writer = CompactWriter()
-    writer.write_i16(Int16.MIN)
-    writer.write_i16(Int16.MAX)
-    writer.write_i32(Int32.MIN)
-    writer.write_i32(Int32.MAX)
-    writer.write_i64(Int64.MIN)
-    writer.write_i64(Int64.MAX)
+    writer.write_i16(Int16.min)
+    writer.write_i16(Int16.max)
+    writer.write_i32(Int32.min)
+    writer.write_i32(Int32.max)
+    writer.write_i64(Int64.min)
+    writer.write_i64(Int64.max)
     writer.write_byte(-128)
     var expected: List[UInt8] = [
         255,
@@ -133,13 +134,13 @@ def test_integer_extrema_and_signed_byte() raises:
     ]
     assert_equal(writer^.finish(), expected)
     var reader = CompactReader(expected^)
-    assert_equal(reader.read_i16(), Int16.MIN)
-    assert_equal(reader.read_i16(), Int16.MAX)
-    assert_equal(reader.read_i32(), Int32.MIN)
-    assert_equal(reader.read_i32(), Int32.MAX)
-    assert_equal(reader.read_i64(), Int64.MIN)
-    assert_equal(reader.read_i64(), Int64.MAX)
-    assert_equal(reader.read_byte(), Int8.MIN)
+    assert_equal(reader.read_i16(), Int16.min)
+    assert_equal(reader.read_i16(), Int16.max)
+    assert_equal(reader.read_i32(), Int32.min)
+    assert_equal(reader.read_i32(), Int32.max)
+    assert_equal(reader.read_i64(), Int64.min)
+    assert_equal(reader.read_i64(), Int64.max)
+    assert_equal(reader.read_byte(), Int8.min)
     reader.finish()
 
 
