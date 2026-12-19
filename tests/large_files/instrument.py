@@ -1,24 +1,143 @@
-"""Instrument a disposable frozen source copy; never change production algorithms."""
-from pathlib import Path
-import shutil,subprocess,json,os,hashlib
-B=Path('build/large-files').resolve();T=B/'instrumented';shutil.copytree(B/'source',T,dirs_exist_ok=True)
-p=T/'src/pyroquet/numojo_io.mojo';s=p.read_text();s=s.replace('from std.memory import bitcast, unsafe_memcpy','from std.time import perf_counter_ns\nfrom std.memory import bitcast, unsafe_memcpy')
-s=s.replace('    var framing = _flat_page_values(bytes, h, nullable, bitmap, output)','    var phase_start = perf_counter_ns()\n    var framing = _flat_page_values(bytes, h, nullable, bitmap, output)\n    var phase_levels = perf_counter_ns() - phase_start\n    var phase_values_start = perf_counter_ns()')
-a=s.index('def _decode_numeric_page_impl[');b=s.index('\ndef _decode_numeric_page[',a)
-seg=s[a:b].replace('            return 0','            var phase_values = perf_counter_ns() - phase_values_start\n            print("PHASE page", h.num_values, phase_levels, phase_values, 0, h.encoding)\n            return 0').replace('    return nulls','    var phase_values = perf_counter_ns() - phase_values_start\n    print("PHASE page", h.num_values, phase_levels, phase_values, nulls, h.encoding)\n    return nulls')
-s=s[:a]+seg+s[b:]
-s=s.replace('    var values = empty[dtype]([rows])','    var alloc_start = perf_counter_ns()\n    var values = empty[dtype]([rows])\n    var alloc_values = perf_counter_ns() - alloc_start\n    alloc_start = perf_counter_ns()').replace('    var output = 0\n    var null_count = 0','    var alloc_bitmap = perf_counter_ns() - alloc_start\n    print("PHASE allocation", alloc_values, alloc_bitmap)\n    var output = 0\n    var null_count = 0')
-s=s.replace('            var next = cursor.next(file)','            var header_start = perf_counter_ns()\n            var next = cursor.next(file)\n            print("PHASE header", perf_counter_ns() - header_start)')
-s=s.replace('            var bytes = file.read_bytes(page.header.compressed_page_size)','            var read_start = perf_counter_ns()\n            var bytes = file.read_bytes(page.header.compressed_page_size)\n            print("PHASE read", perf_counter_ns() - read_start, page.header.compressed_page_size)')
-s=s.replace('            bytes = _page_body(','            var body_start = perf_counter_ns()\n            bytes = _page_body(').replace('            if page.header.page_type == 2:\n                dictionary =','            print("PHASE codec", perf_counter_ns() - body_start)\n            if page.header.page_type == 2:\n                var dict_start = perf_counter_ns()\n                dictionary =').replace('                has_dictionary = True','                print("PHASE dictionary", perf_counter_ns() - dict_start)\n                has_dictionary = True')
-p.write_text(s)
-p=T/'src/pyroquet/numeric_column.mojo';s=p.read_text().replace('from numojo.core.ndarray','from std.time import perf_counter_ns\nfrom numojo.core.ndarray').replace('        _check_numeric[Self.dtype]()','        var validation_start = perf_counter_ns()\n        _check_numeric[Self.dtype]()').replace('        self._values = values^','        print("PHASE publication", perf_counter_ns() - validation_start)\n        self._values = values^');p.write_text(s)
-p=T/'src/pyroquet/table_io.mojo';s=p.read_text().replace('from std.sys import size_of','from std.sys import size_of\nfrom std.time import perf_counter_ns').replace('    var file = open(path, "r")','    var metadata_start = perf_counter_ns()\n    var file = open(path, "r")').replace('    var names = List[String]()','    print("PHASE metadata", perf_counter_ns() - metadata_start)\n    var names = List[String]()');p.write_text(s)
-i=json.loads((B/'identity.json').read_text());cmd=i['cmd'];cmd[cmd.index(str(B/'source/src'))]=str(T/'src');cmd[-1]=str(B/'profile-load')
-env=os.environ.copy();env.update(i['env'])
-with (B/'profile-build.log').open('w') as f:r=subprocess.run(cmd,env=env,stdout=f,stderr=subprocess.STDOUT)
-print('profile build',r.returncode)
-if r.returncode:print((B/'profile-build.log').read_text());raise SystemExit(r.returncode)
+"""Insert phase probes in a separate, checksum-verified loader snapshot."""
 
-identity=dict(cmd=cmd,env=i["env"],returncode=r.returncode,source_sha256={str(p.relative_to(B)):hashlib.sha256(p.read_bytes()).hexdigest() for p in T.rglob("*.mojo")},binary_sha256=hashlib.sha256((B/"profile-load").read_bytes()).hexdigest())
-(B/"profile-identity.json").write_text(json.dumps(identity,indent=2))
+import argparse
+import json
+import shutil
+from pathlib import Path
+
+from build import build_loader, source_hashes
+
+
+def replace(text, old, new, count=1):
+    if text.count(old) != count:
+        raise ValueError(f"Phase probe source changed near {old!r}")
+    return text.replace(old, new)
+
+
+def measure(text, start, end, label):
+    indent = start[: len(start) - len(start.lstrip())]
+    text = replace(text, start, f"{indent}var {label}_start = perf_counter_ns()\n{start}")
+    return replace(
+        text, end, f'{indent}print("PHASE {label}", perf_counter_ns() - {label}_start)\n{end}'
+    )
+
+
+def page_times(text):
+    """Time the PLAIN/dictionary and delta return paths separately."""
+    at = text.index("def _decode_numeric_page_impl[")
+    end = text.index("def _decode_numeric_page[", at)
+    segment = text[at:end]
+    out = []
+    total = 0
+    decoding = False
+    for line in segment.splitlines(keepends=True):
+        stripped = line.lstrip()
+        indent = line[: len(line) - len(stripped)]
+        if line.startswith("def "):
+            decoding = stripped.startswith(
+                ("def _decode_numeric_page_impl[", "def _decode_delta_page[")
+            )
+        if not decoding:
+            out.append(line)
+            continue
+        if stripped.startswith("var framing = _flat_page_values("):
+            out.append(indent + "var levels_start = perf_counter_ns()\n")
+            out.append(line)
+            out.append(indent + "var levels_ns = perf_counter_ns() - levels_start\n")
+            out.append(indent + "var values_start = perf_counter_ns()\n")
+            continue
+        if stripped.startswith("return "):
+            nulls = stripped[len("return ") :].strip()
+            if nulls not in ("0", "nulls", "h.num_values - framing[1]"):
+                raise ValueError(f"Unknown decode path near {line}")
+            out.append(
+                indent + 'print("PHASE page", h.num_values, levels_ns, '
+                f"perf_counter_ns() - values_start, {nulls}, h.encoding)\n"
+            )
+            total += 1
+        out.append(line)
+    if total != 4:
+        raise ValueError("Missing page decode return path")
+    return text[:at] + "".join(out) + text[end:]
+
+
+def instrument(source):
+    package = source / "src/pyroquet"
+    timer = "from std.time import perf_counter_ns\n"
+    path = package / "numojo_io.mojo"
+    text = page_times(path.read_text())
+    text = replace(
+        text, "from std.io.file import FileHandle", timer + "from std.io.file import FileHandle"
+    )
+    text = measure(
+        text,
+        "    var next = cursor.next(file[])",
+        "    if not next:\n        return None",
+        "header",
+    )
+    text = measure(
+        text,
+        "    var bytes = file[].read_bytes(",
+        "    if len(bytes) != header.compressed_page_size:",
+        "read",
+    )
+    text = measure(
+        text,
+        "            bytes = _page_body(",
+        "            if header.page_type == PageType.DICTIONARY_PAGE:",
+        "codec",
+    )
+    text = measure(
+        text,
+        "                dictionary = _plain_dictionary[",
+        "                has_dictionary = True",
+        "dictionary",
+    )
+    text = replace(
+        text,
+        "    var values = empty[dtype]([rows])",
+        """    var alloc_start = perf_counter_ns()
+    var values = empty[dtype]([rows])
+    var value_ns = perf_counter_ns() - alloc_start
+    alloc_start = perf_counter_ns()""",
+    )
+    text = replace(
+        text,
+        "    var output = 0\n    var null_count = 0",
+        """    print("PHASE allocation", value_ns, perf_counter_ns() - alloc_start)
+    var output = 0
+    var null_count = 0""",
+    )
+    path.write_text(text)
+    path = package / "numeric_column.mojo"
+    text = replace(path.read_text(), "from numojo.core.ndarray", timer + "from numojo.core.ndarray")
+    text = measure(
+        text,
+        "        _check_numeric[Self.dtype]()",
+        "        self._values = values^",
+        "publication",
+    )
+    path.write_text(text)
+    path = package / "table_io.mojo"
+    text = replace(
+        path.read_text(),
+        "from std.io.file import FileHandle",
+        timer + "from std.io.file import FileHandle",
+    )
+    text = measure(
+        text, '    var file = open(path, "r")', "    var indices = List[Int]()", "metadata"
+    )
+    path.write_text(text)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--build", type=Path, default=Path("build/large-files"))
+    folder = cli.parse_args().build.resolve()
+    identity = json.loads((folder / "identity.json").read_text())
+    if identity["returncode"] or source_hashes(folder / "source") != identity["sha256"]:
+        raise SystemExit("Require the original successful build snapshot")
+    tree = folder / "instrumented"
+    shutil.copytree(folder / "source", tree)
+    instrument(tree)
+    build_loader(folder, tree, profile=True)

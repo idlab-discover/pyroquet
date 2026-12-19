@@ -7,33 +7,73 @@ from pyroquet.table_io import load_table
 
 def main() raises:
     var args = argv()
+    var base = 1
+    var workers = 1
+    if len(args) > 2 and args[1] == "--workers":
+        workers = Int(args[2])
+        base = 3
+    if len(args) < base + 4 or workers < 1:
+        raise Error(
+            "Usage: load [--workers N] PATH BUDGET REPEATS OUTPUT [NAMES ...]"
+        )
     var names = List[String]()
-    for i in range(5, len(args)):
+    for i in range(base + 4, len(args)):
         names.append(args[i])
-    var repetitions = Int(args[3])
+    var repetitions = Int(args[base + 2])
+    if repetitions < 0:
+        raise Error("Negative repetitions")
     for iteration in range(repetitions + 1):
         var start = perf_counter_ns()
-        var table = load_table(args[1], names.copy(), Int(args[2]))
+        var table = load_table(
+            args[base], names.copy(), Int(args[base + 1]), workers=workers
+        )
         var elapsed = perf_counter_ns() - start
-        print("WARMUP" if iteration == 0 else "TIME", elapsed, table.num_rows(), table.num_columns())
-        if args[4] != "-":
+        print(
+            "WARMUP" if iteration == 0 else "TIME",
+            elapsed,
+            table.num_rows(),
+            table.num_columns(),
+        )
+        if args[base + 3] != "-":
             var schema = table.schema()
-            comptime types = [DType.int8, DType.uint8, DType.int16, DType.uint16, DType.int32, DType.uint32, DType.int64, DType.uint64, DType.float32, DType.float64]
+            comptime types = [
+                DType.int8,
+                DType.uint8,
+                DType.int16,
+                DType.uint16,
+                DType.int32,
+                DType.uint32,
+                DType.int64,
+                DType.uint64,
+                DType.float32,
+                DType.float64,
+            ]
             for c in range(table.num_columns()):
                 print("NAME " + table.column(c).name())
-                print("COLUMN", c, table.column(c).dtype(), schema.node(c + 1).nullable(), table.column(c).null_count(), table.column(c).size())
+                print(
+                    "COLUMN",
+                    c,
+                    table.column(c).dtype(),
+                    schema.node(c + 1).nullable(),
+                    table.column(c).null_count(),
+                    table.column(c).size(),
+                )
                 comptime for t in range(len(types)):
                     comptime dtype = types[t]
                     if table.column(c).dtype() == dtype:
                         ref col = table.column(c).numeric[dtype]()
-                        var file = open(args[4] + "/" + String(c) + ".bin", "w")
+                        var file = open(
+                            args[base + 3] + "/" + String(c) + ".bin", "w"
+                        )
                         var bytes = List[UInt8](capacity=589824)
                         for i in range(col.size()):
                             var value = col.value(i)
                             var bits = UInt64(0)
                             if value:
                                 comptime if dtype == DType.float32:
-                                    bits = UInt64(bitcast[DType.uint32](value.value()))
+                                    bits = UInt64(
+                                        bitcast[DType.uint32](value.value())
+                                    )
                                 elif dtype == DType.float64:
                                     bits = bitcast[DType.uint64](value.value())
                                 elif dtype.is_signed():

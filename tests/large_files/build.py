@@ -1,24 +1,122 @@
-"""Freeze imported source and isolate compiler imports from installed mojoc."""
-import argparse,hashlib,json,os,shutil,subprocess
+"""Freeze a loader cohort using the project's locked Mojo environment."""
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
 from pathlib import Path
-R=Path.cwd();parser=argparse.ArgumentParser();parser.add_argument('--out',default='build/large-files');args=parser.parse_args();B=(R/args.out).resolve(); H=R/'build/investigations/packed-dictionary-materialization/20260918-snappy010'
-def sha(p):
- with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
-def git(p,*a):return subprocess.check_output(['git','-C',str(p),*a],text=True).strip()
-if (B/'accepted-baseline').exists():raise SystemExit('Accepted baseline is immutable; use --out for a new build cohort')
-B.mkdir(exist_ok=True,parents=True)
-for source,dest in [(R/'src',B/'source/src'),(H/'codec',B/'codec'),(H/'numojo',B/'numojo'),(H/'stdlib',B/'stdlib')]:
- if not dest.exists():shutil.copytree(source,dest,symlinks=True)
- elif source==R/'src':
-  assert {str(p.relative_to(source)):sha(p) for p in source.rglob('*.mojo')}=={str(p.relative_to(dest)):sha(p) for p in dest.rglob('*.mojo')}, 'Frozen source differs; use --out for a new cohort'
-(B/'modular').mkdir(exist_ok=True)
-(B/'modular/modular.cfg').write_text((H/'modular/modular.cfg').read_text().replace(str(H/'stdlib'),str(B/'stdlib')))
-env=os.environ.copy();env['MODULAR_HOME']=str(B/'modular')
-cmd=[str(R/'.pixi/envs/default/bin/mojo'),'build','-O3','-g','-D','ASSERT=none','-I',str(B/'source/src'),'-I',str(B/'codec/src'),'-I',str(B/'numojo'),str(R/'tests/large_files/load.mojo'),'-o',str(B/'load')]
-with (B/'build.log').open('w') as f:p=subprocess.run(cmd,env=env,stdout=f,stderr=subprocess.STDOUT)
-identity=dict(effective_snappy_revision='ad02f439892d7b7813677d94f8e0951be63d0041',effective_numojo_revision='515fb2856f0ecf3d2740a34d958fe168183e1129',source=git(R,'rev-parse','HEAD'),source_status=git(R,'status','--short'),snappy=git(R.parent/'mojo-snappy','rev-parse','HEAD'),numojo=git(R.parent/'NuMojo','rev-parse','HEAD'),compiler=subprocess.check_output([cmd[0],'--version'],text=True),cmd=cmd,env={'MODULAR_HOME':env['MODULAR_HOME']},returncode=p.returncode,sha256={str(x.relative_to(R)):sha(x) for root in [B/'source',B/'codec',B/'numojo',B/'stdlib'] for x in root.rglob('*') if x.is_file()})
-identity['sha256'].update({str(x.relative_to(R)):sha(x) for x in [R/'pixi.lock',Path(cmd[0]),R/'.pixi/envs/default/lib/libKGENCompilerRTShared.so',R/'tests/large_files/load.mojo',B/'modular/modular.cfg']})
-if p.returncode==0:identity['binary_sha256']=sha(B/'load')
-(B/'identity.json').write_text(json.dumps(identity,indent=2))
-print('build',p.returncode)
-if p.returncode:print((B/'build.log').read_text());raise SystemExit(p.returncode)
+
+ROOT = Path(__file__).resolve().parents[2]
+PREFIX = ROOT / ".pixi/envs/default"
+PIXI = ["pixi", "run", "--locked", "mojo"]
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def environment():
+    """Fingerprint the compiler and actual dependency packages used by Pixi."""
+    compiler = output(*PIXI, "--version")
+    metadata = {}
+    for package in ("mojo-compiler", "max-core", "mojo-snappy", "numojo"):
+        (record,) = (PREFIX / "conda-meta").glob(f"{package}-[0-9]*.json")
+        meta = json.loads(record.read_text())
+        metadata[package] = {k: meta[k] for k in ("version", "build", "sha256")}
+    runtime = (
+        "bin/mojo",
+        "lib/mojo/std.mojoc",
+        "lib/mojo/max.mojoc",
+        "lib/mojo/mojo_snappy.mojoc",
+        "lib/mojo/numojo.mojoc",
+        "lib/libKGENCompilerRTShared.so",
+        "lib/libAsyncRTMojoBindings.so",
+        "lib/libz.so.1",
+        "lib/libzstd.so.1",
+    )
+    return {
+        "compiler": compiler,
+        "dependencies": metadata,
+        "runtime": {name: digest(PREFIX / name) for name in runtime},
+        "project": {name: digest(ROOT / name) for name in ("pixi.toml", "pixi.lock")},
+    }
+
+
+def snapshot(build):
+    target = build / "source"
+    build.mkdir(parents=True, exist_ok=True)
+    for name in ("accepted-baseline", "source", "identity.json", "build.log", "load"):
+        if (build / name).exists():
+            raise SystemExit(f"Preserving {build / name}. Use a fresh --out directory.")
+    target.mkdir()
+    shutil.copytree(ROOT / "src", target / "src")
+    for name in ("pixi.lock", "pixi.toml", "tests/large_files/load.mojo"):
+        shutil.copy2(ROOT / name, target)
+    return target
+
+
+def source_hashes(tree):
+    return {str(p.relative_to(tree)): digest(p) for p in sorted(tree.rglob("*")) if p.is_file()}
+
+
+def build_loader(build, tree, *, profile=False):
+    """Compile exactly one frozen tree. Record failed builds, too."""
+    prefix = "profile-" if profile else ""
+    binary = build / (prefix + "load")
+    log = build / (prefix + "build.log")
+    record = build / (prefix + "identity.json")
+    if any(p.exists() for p in (binary, log, record)):
+        raise SystemExit(f"Refusing to overwrite an earlier {prefix}build")
+    cmd = [
+        *PIXI,
+        "build",
+        "-O3",
+        "-g",
+        "-D",
+        "ASSERT=none",
+        "--target-accelerator=none",
+        "-I",
+        str(tree / "src"),
+        str(tree / "load.mojo"),
+        "-o",
+        str(binary),
+    ]
+    info = {
+        "source": output("git", "rev-parse", "HEAD"),
+        "source_status": output("git", "status", "--short"),
+        "environment": environment(),
+        "sha256": source_hashes(tree),
+        "cmd": cmd,
+    }
+    for name, fingerprint in info["environment"]["project"].items():
+        if info["sha256"][name] != fingerprint:
+            raise SystemExit(f"{name} changed after the snapshot")
+    if profile:
+        original = json.loads((build / "identity.json").read_text())
+        if original["environment"] != info["environment"]:
+            raise SystemExit("Environment changed since the uninstrumented build")
+    with log.open("x") as stream:
+        result = subprocess.run(cmd, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+    info["returncode"] = result.returncode
+    if not result.returncode:
+        info["binary_sha256"] = digest(binary)
+        info["binary_bytes"] = binary.stat().st_size
+    with record.open("x") as stream:
+        json.dump(info, stream, indent=2)
+    if result.returncode:
+        print(log.read_text())
+        raise SystemExit(result.returncode)
+    print(binary, info["binary_sha256"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=Path("build/large-files"))
+    base = parser.parse_args().out.resolve()
+    build_loader(base, snapshot(base))
