@@ -1,7 +1,9 @@
 """Bounded Parquet RLE/bit-packed integers, excluding any framing prefix."""
 from std.sys.info import Endian
 
-comptime _PACKED_WIDTHS = [1, 3, 8, 14, 15, 16, 17, 18]
+# Specialize common dictionary widths. The scalar reservoir accepts
+# every legal width, unaligned tail and incomplete destination batch.
+comptime _PACKED_WIDTHS = [1, 3, 6, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19]
 
 
 struct _HybridDecoder[origin: ImmOrigin](Movable):
@@ -162,7 +164,7 @@ struct _HybridDecoder[origin: ImmOrigin](Movable):
         # cursor, discarding any reservoir prefetch from a preceding scalar call.
         var offset = self._pos - (self._run_left // 8) * width
         var written = 0
-        # Exact byte-lane and sub-byte loads fit one group. For the other
+        # Exact byte lanes and widths 1 and 3 fit one group. For the other
         # widths the last lane's unaligned UInt32 load needs extra lookahead.
         comptime byte_lanes = width == 8 or width == 16
         comptime required = (
@@ -237,7 +239,7 @@ struct _HybridDecoder[origin: ImmOrigin](Movable):
             if count >= 8 and self._run_left % 8 == 0:
                 comptime for i in range(len(_PACKED_WIDTHS)):
                     comptime width = _PACKED_WIDTHS[i]
-                    comptime if width <= 8 or Endian.native() == .little:
+                    comptime if width <= 3 or width == 8 or Endian.native() == .little:
                         if self._width == width:
                             written = self._packed_groups[width](
                                 destination, count

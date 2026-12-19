@@ -113,7 +113,7 @@ def _typed_cases[dtype: DType]() raises:
     _check[dtype](_packed(65, 32, 2, 64), 32, expected, dictionary, True)
     # All-ones padding is legal, but an out-of-range live ID must fail in
     # either a vector group or the scalar tail beyond the first batch.
-    var widths: List[Int] = [3, 8, 16]
+    var widths: List[Int] = [3, 6, 8, 9, 12, 13, 16, 19, 32]
     for width in widths:
         _check[dtype](_packed(65, width), width, expected, dictionary)
         for position in boundaries:
@@ -177,6 +177,22 @@ def _typed_cases[dtype: DType]() raises:
     _check[dtype](mixed, 2, expected, dictionary, True, 65)
     expected = _ids(66)
     _check[dtype](mixed, 2, expected, dictionary, True, 65)
+
+
+def test_all_vector_positions_reject_invalid_ids() raises:
+    # A too-large unsigned ID anywhere in a batch must be caught before
+    # the corresponding dictionary access, including the final scalar tail.
+    var dictionary: List[UInt32] = [UInt32(11), UInt32(27)]
+    var expected = _ids(65, 2)
+    for position in range(65):
+        for width in [6, 19, 32]:
+            _check[DType.uint32](
+                _packed(65, width, invalid=position),
+                width,
+                expected,
+                dictionary,
+                True,
+            )
 
 
 def test_packed_bounds_and_failures_all_numeric_types() raises:

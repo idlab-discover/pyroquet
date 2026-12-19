@@ -7,6 +7,7 @@ NuMojo operations do not automatically apply the bitmap.
 from ._numeric_layout import NumericLayout
 from .compression import validate_codec
 from std.memory import bitcast, unsafe_memcpy
+from std.sys import simd_width_of
 from std.sys.info import Endian
 from std.io.file import FileHandle
 from std.experimental.sync import Mutex
@@ -142,7 +143,7 @@ def _gather_dictionary[
     destination: Span[Scalar[dtype], origin],
 ) raises:
     """Gather validated runs into an all-present, bounded destination."""
-    var scratch = List[UInt32](length=64, fill=0)
+    var scratch = Array[UInt32, 64](fill=0)
     var output = 0
     var pointer = destination.unsafe_ptr()
     while output < len(destination):
@@ -171,11 +172,29 @@ def _gather_dictionary[
                 raise Error("Invalid packed dictionary batch count")
             # next_batch initialized [0, count); this borrow keeps scratch alive.
             var packed_ids = scratch.unsafe_ptr()
-            for i in range(count):
+            var i = 0
+            comptime lanes = simd_width_of[DType.uint32]()
+            while count - i >= lanes:
+                var indices = packed_ids.unsafe_offset(i).unsafe_load[
+                    width=lanes
+                ]()
+                if UInt64(indices.reduce_max()) >= UInt64(len(dictionary)):
+                    raise Error("Dictionary ID outside dictionary")
+                # SAFETY: every ID through the vector maximum is in bounds.
+                # count and the loop guard bound the destination stores.
+                comptime for lane in range(lanes):
+                    pointer[
+                        unsafe_offset=output + i + lane
+                    ] = dictionary.unsafe_ptr()[
+                        unsafe_offset=Int(indices[lane])
+                    ]
+                i += lanes
+            while i < count:
                 var index = packed_ids[unsafe_offset=i]
                 if UInt64(index) >= UInt64(len(dictionary)):
                     raise Error("Dictionary ID outside dictionary")
                 pointer[unsafe_offset=output + i] = dictionary[Int(index)]
+                i += 1
             output += count
     ids.finish()
 
