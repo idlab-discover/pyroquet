@@ -49,7 +49,7 @@ def main() raises:
 Save it as `app.mojo` in the repository root and run:
 
 ```sh
-pixi run --locked mojo run -I src -I ../NuMojo app.mojo
+pixi run --locked mojo run -I src app.mojo
 ```
 
 Choose the dtype that matches your input. Null entries stay null, even when you
@@ -59,6 +59,23 @@ changes through either handle affect the same values.
 **Saving requires a new destination:** Pyroquet refuses to overwrite an existing
 file. For complete programs, see the [load and save examples](examples/) and the
 [command-line mutation example](examples/mutate_numeric.mojo).
+
+## Read more than one column
+
+For a flat file with numeric fields named `x` and `y`, request both in
+the order you want. Set `workers` to let them decode in parallel.
+
+```mojo
+from pyroquet.table_io import load_table
+
+def main() raises:
+    var fields: List[String] = ["y", "x"]
+    var table = load_table("input.parquet", fields^, workers=2)
+    print(table.column(0).name(), table.num_rows())
+```
+
+The default is one worker. See [table loading](docs/format-and-api.md#tables-budgets-and-publication)
+for the scope of parallelism and the memory budget.
 
 ## What can I read and write?
 

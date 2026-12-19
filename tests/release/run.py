@@ -183,7 +183,8 @@ def native_checks(gate):
     # The acceptance seams also run with language assertions removed.
     for name in ('numeric_mutation', 'boolean_column', 'float16', 'zstd',
                  'packed_validity', 'nullable_dictionary', 'dictionary_gather',
-                 'snappy_pages', 'delta', 'publication', 'numeric_write', 'table_write'):
+                 'snappy_pages', 'delta', 'publication', 'numeric_write', 'table_write',
+                 'parallel'):
         binary = gate.build(f'tests/test_{name}.mojo', 'noassert-' + name, 'none')
         gate.run('noassert-' + name, [binary])
     for source in sorted((ROOT / 'tests').glob('check_*ownership.py')):

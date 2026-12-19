@@ -12,6 +12,7 @@ source:
     - src/**
     - tests/release/package_smoke.mojo
     - tests/test_numeric_write.mojo
+    - tests/test_parallel.mojo
     - tests/test_snappy_pages.mojo
     - tests/test_gzip_writes.mojo
     - tests/test_zstd.mojo
@@ -58,7 +59,7 @@ tests:
         set -eu
         export LD_LIBRARY_PATH="$PREFIX/lib"
         for assertion in all none; do
-          for test in tests/release/package_smoke.mojo tests/test_numeric_write.mojo tests/test_snappy_pages.mojo tests/test_gzip_writes.mojo tests/test_zstd.mojo; do
+          for test in tests/release/package_smoke.mojo tests/test_numeric_write.mojo tests/test_parallel.mojo tests/test_snappy_pages.mojo tests/test_gzip_writes.mojo tests/test_zstd.mojo; do
             mojo build -O3 -D ASSERT="$assertion" -I tests "$test" -o package-test
             ./package-test
           done
@@ -70,6 +71,7 @@ tests:
       source:
         - tests/release/package_smoke.mojo
         - tests/test_numeric_write.mojo
+        - tests/test_parallel.mojo
         - tests/test_snappy_pages.mojo
         - tests/test_gzip_writes.mojo
         - tests/test_zstd.mojo

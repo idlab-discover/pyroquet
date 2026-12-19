@@ -92,6 +92,21 @@ Nested I/O: `pyroquet.nested_io.load_nested_table` /
 `Column`, `Table`, `NestedTable`, `StringBuilder`, `EnumBuilder`.
 Typed column access checks requested logical identity.
 
+`load_table(path, projection, workers=4)` can decode up to four adjacent
+numeric fields of a flat projection at once. The keyword-only worker count
+must be positive and defaults to one. Each column has a private page
+cursor, dictionary and output. Workers share a single open file and hold
+its lock only for the next header and compressed page read. The loader
+finishes each numeric group before charging the next variable-length
+column. Results and errors follow projection order. All workers join
+before any error leaves the loader.
+
+Allow one active set of page buffers, codec workspace and dictionary per
+worker in addition to the selected output. The same aggregate output
+limit applies at every worker count. An empty projection still retains
+the input row count. The nested loader and individual column APIs keep
+their existing execution model.
+
 Reader output budget: 1 GiB default; raise `max_output_bytes` for larger loads.
 Page/footer/writer budgets bound corresponding staging areas. Output budgets
 are not RSS limits: dictionaries, codec workspace, temporary buffers and allocator

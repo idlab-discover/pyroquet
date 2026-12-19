@@ -12,6 +12,8 @@
 - Check parity by running Fastparquet, DuckDB's relevant Parquet operations, and PyArrow's relevant Parquet operations against Pyroquet. Compare complete values, types, null locations, row order, and relevant metadata; distinguish NaN from null and compare floating bits when required.
 - Use the local `../parquet-format` specification to resolve disagreements. Record unsupported oracle behavior or invalid fixtures explicitly; preserve fixtures and validation rather than weakening checks to obtain agreement. A skipped oracle comparison is not a pass.
 
+- Keep numeric `load_table` projections in caller order at every worker count. Charge the aggregate storage bound before starting workers. Hold the shared file lock across header and body reads. Join every worker and propagate its errors before returning. Run `pixi run --locked test-parallel` when changing the reader or scheduling.
+
 ## Local verification tools
 
 - Build and test with the pinned Pixi Mojo environment; task definitions are in `pixi.toml`. Use `build/oracle-uv/bin/python` with `tests/oracle-requirements.txt` for the three independent readers. Ownership checks in `tests/` include programs that must fail compilation.

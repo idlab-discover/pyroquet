@@ -9,6 +9,7 @@ from .compression import validate_codec
 from std.memory import bitcast, unsafe_memcpy
 from std.sys.info import Endian
 from std.io.file import FileHandle
+from std.experimental.sync import Mutex
 from numojo.core.ndarray import NDArray
 from numojo.routines.creation import empty
 from compact_protocol import CompactLimits
@@ -403,11 +404,11 @@ def load_numeric[
 ) raises -> NumericColumn[dtype]:
     """Load a named top-level numeric column across all row groups into NuMojo.
 
-    One decoded allocation; bounded page-body buffers. The output budget covers
-    values plus validity, not metadata, page buffers or codec workspace. Codecs
-    other than UNCOMPRESSED/SNAPPY/GZIP, nested, encrypted and mismatched numeric
-    columns are unsupported. Parquet page CRC is not verified; GZIP integrity
-    checks are enforced. Never returns partially filled data.
+    The output budget covers decoded values and validity. Allow extra space
+    for metadata, page buffers and codec workspace. Accepts uncompressed,
+    Snappy, GZIP and ZSTD pages. Rejects nested, encrypted and mismatched
+    numeric columns. Verifies GZIP integrity but skips Parquet page CRCs.
+    Never returns partially filled data.
     """
     _check_numeric[dtype]()
     if max_output_bytes < 0:
@@ -433,15 +434,47 @@ def load_numeric[
         leaf_index += 1
     if selected == -1:
         raise Error("Top-level column not found: " + column_name)
+    var source = Mutex[FileHandle](file^)
     return _load_numeric_from_file[dtype](
-        file, metadata, selected, column_index, max_output_bytes, page_limits
+        Pointer(to=source),
+        metadata,
+        selected,
+        column_index,
+        max_output_bytes,
+        page_limits,
     )
+
+
+def _read_numeric_page[
+    dtype: DType
+](
+    source: MutPointer[Mutex[FileHandle], _],
+    mut cursor: _ColumnPages,
+    max_page_bytes: Int,
+) raises -> Optional[Tuple[PageHeader, List[UInt8]]]:
+    """Seek, validate the header and read its bounded body under one lock."""
+    var file = source[].lock()
+    var next = cursor.next(file[])
+    if not next:
+        return None
+    var header = next.value().header
+    match header.page_type:
+        case PageType.DICTIONARY_PAGE:
+            _check_dictionary_header[dtype](header, max_page_bytes)
+        case PageType.DATA_PAGE | PageType.DATA_PAGE_V2:
+            pass
+        case _:
+            raise Error("Unsupported numeric page type")
+    var bytes = file[].read_bytes(header.compressed_page_size)
+    if len(bytes) != header.compressed_page_size:
+        raise Error("Short data-page payload read")
+    return (header, bytes^)
 
 
 def _load_numeric_from_file[
     dtype: DType
 ](
-    mut file: FileHandle,
+    source: MutPointer[Mutex[FileHandle], _],
     metadata: FileMetadata,
     selected: Int,
     column_index: Int,
@@ -483,34 +516,20 @@ def _load_numeric_from_file[
         ref col = group.columns[column_index]
         var cursor = _ColumnPages(col, group.num_rows, 0, page_limits)
         while True:
-            var next = cursor.next(file)
+            var next = _read_numeric_page[dtype](
+                source, cursor, page_limits.max_page_bytes
+            )
             if not next:
                 break
-            var page = next.value()
-            match page.header.page_type:
-                case PageType.DICTIONARY_PAGE:
-                    _check_dictionary_header[dtype](
-                        page.header, page_limits.max_page_bytes
-                    )
-                case PageType.DATA_PAGE | PageType.DATA_PAGE_V2:
-                    pass
-                case _:
-                    raise Error("Unsupported numeric page type")
-            var bytes = file.read_bytes(page.header.compressed_page_size)
-            if len(bytes) != page.header.compressed_page_size:
-                raise Error("Short data-page payload read")
-            bytes = _page_body(
-                bytes^, page.header, col.codec
-            )
-            if page.header.page_type == PageType.DICTIONARY_PAGE:
-                dictionary = _plain_dictionary[dtype](
-                    bytes, page.header.num_values
-                )
+            var (header, bytes) = next.take()
+            bytes = _page_body(bytes^, header, col.codec)
+            if header.page_type == PageType.DICTIONARY_PAGE:
+                dictionary = _plain_dictionary[dtype](bytes, header.num_values)
                 has_dictionary = True
                 continue
             null_count += _decode_numeric_page[dtype](
                 bytes,
-                page.header,
+                header,
                 nullable,
                 values,
                 validity,
@@ -518,7 +537,7 @@ def _load_numeric_from_file[
                 dictionary,
                 has_dictionary,
             )
-            output += page.header.num_values
+            output += header.num_values
     if output != rows:
         raise Error("Decoded row count disagrees with footer")
     if null_count == 0:
