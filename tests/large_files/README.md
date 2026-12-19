@@ -1,71 +1,110 @@
-# Large-file baseline tools
+# Large-file materialization and validation
 
-Run from repo root with `build/oracle-uv/bin/python`. Originals read-only.
-Local manifests/evidence/snapshots → ignored `benchmarks/large-files`,
-`profiling/large-files`, `build/large-files`, `docs/private/investigations`.
+Use Linux x86-64 and the [pinned development environment](../../README.md).
+Run from the repository root. Originals stay read-only. Keep snapshots
+and raw evidence under the ignored `build/`, `benchmarks/` and
+`profiling/` directories. Research notes belong in `docs/private/`.
 
-```sh
-build/oracle-uv/bin/python tests/large_files/inventory.py
-build/oracle-uv/bin/python tests/large_files/select.py
-build/oracle-uv/bin/python tests/large_files/build.py
-build/oracle-uv/bin/python tests/large_files/run.py --out new-baseline --rounds 6
-build/oracle-uv/bin/python tests/large_files/validate.py --out new-validation
-build/oracle-uv/bin/python tests/large_files/page_shapes.py
-build/oracle-uv/bin/python tests/large_files/instrument.py
-```
+## Inputs and reference
 
-Inventory reads every footer before selection. `manifest.json` freezes ordered
-projections, whole-file SHA256, rows, selected compressed bytes, output budgets.
-Selected originals: EMBER-2017 training, NF-UQ-NIDS-V2, LUFlow. Rejected EMBER-concat
-cohort retained separately; never silently reintroduce. Small controls, UNSW,
-Infil1 and frozen dependency source come from retained Snappy-0.1.0 cohort;
-that cohort must exist. Production unchanged.
-
-`run.py`: fresh evidence directory; verify input hashes; randomize serialized
-cases/engines; pin one CPU; one warmup + one timed full materialization/process;
-six rounds default. Pyroquet destruction outside timing. Arrow materializes full
-Table; DuckDB fetches full Arrow Table including connection setup/close.
-Fastparquet validates only. Hash reads/untimed load warm caches: no controlled
-cold-cache measurements. Linux `wait4` → peak process RSS; `/proc` I/O → lower
-bounds including startup/warmup. Swapping/visible foreign CPU activity → retained
-but excluded samples. PID namespaces limit visibility; runner also compares
-pinned-CPU busy time against child CPU time.
-
-Alternate binary: `--engines pyroquet --binary PATH`. Paired randomized trials,
-same manifest/lifecycle: `--candidate PATH --engines pyroquet --out paired-NAME`.
-Candidates implement `load.mojo` CLI. `build.py --out build/another-cohort` freezes
-current source with same isolated dependencies; rejects snapshot reuse with
-different source. Never rebuild accepted comparison binary in place. Match
-assertion modes.
-
-Validation exports full Pyroquet result to temporary columns, exits, compares
-every value against Arrow/DuckDB in 65,536-row chunks: integer types, nulls, order,
-exact float bits for Arrow. DuckDB NaN payloads outside scope. Fastparquet loads
-one column at a time; row-group API cannot bound huge single groups. Its NaN/null
-ambiguity stays explicit. Export buffer bounded; library still materializes
-selected table. Failures/oracle exceptions never passes.
-
-Instrumentation touches disposable frozen source only. Timers/printing perturb
-execution; phase times explain, do not establish baseline throughput. Before
-interpretation: `validate.py --binary build/large-files/profile-load --out profile-validation --cases ...`.
-Page-header encoding counts separate from decoded level-run counts.
-
-Preserved 2026-09-18 cohort: `docs/private/investigations/large-file-baseline-20260918.md`.
-Existing baseline must not be rebuilt in place. Example rebuild:
-`build.py --out build/large-files-rebuild`, then
-`run.py --binary build/large-files-rebuild/load --out rebuild-trials`.
-
-Additional evidence, serially after measurements:
+Set `DATA` to an authorized local directory containing the original
+`ember-2017-v2-features`, `nfuqnidsv2` and `luflow` directories.
 
 ```sh
-build/oracle-uv/bin/python tests/large_files/profile_validate.py
-build/oracle-uv/bin/python tests/large_files/profile.py
-build/oracle-uv/bin/python tests/large_files/summarize.py
+PY=build/oracle-uv/bin/python
+T=tests/large_files
+"$PY" "$T/inventory.py" "$DATA"
+"$PY" "$T/select.py"
+"$PY" "$T/page_shapes.py"
+"$PY" "$T/build.py"
+"$PY" "$T/validate.py" --workers 1
+"$PY" "$T/run.py" --workers 1 --out one --rounds 7
+"$PY" "$T/summarize.py" build/large-files/one
 ```
 
-`oracle_exceptions.json`: documented fixture-hash/version/error-specific
-Fastparquet failure only; result `known_failure_not_pass`. Unexpected exception
-or mismatch fails validation. First unclassified failure retained with reviewed
-rerun. Hardware profiles sample user cycles, not wall-time fractions.
-Massif commands/raw captures in `profiling/large-files` distinguish heap
-interception (misses direct mappings) from virtual mapped-page accounting.
+Inventory reads footers. Selection freezes ordered projections, whole-file
+SHA-256, row counts, selected compressed bytes and output budgets in
+`benchmarks/large-files/manifest.json`. These two commands regenerate the
+local inventory and manifest. Preserve any previous snapshots separately.
+The original EMBER training split remains distinct from the rejected concat
+input. `page_shapes.py` distinguishes page encodings from decoded level runs.
+To include retained controls explicitly, pass `--controls PATH/TO/cases.json`
+to `select.py`. No historical control tree is required.
+
+`build.py` makes a **new immutable snapshot** of the reader source, loader,
+manifest and lock, then uses `pixi run --locked mojo` and the installed
+precompiled packages. It records compiler, package, runtime and binary
+fingerprints and uses CPU-only code with `-O3 -g -D ASSERT=none`. Use a
+fresh directory if a snapshot exists. Keep the matching environment active
+when launching the resulting executables. For direct runs from a shell
+outside Pixi set `LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib"` for the
+pinned codec and runtime libraries.
+
+## Parallel and paired runs
+
+Set the same positive worker count for validation and timing. The default
+is one, which preserves the historical loader argument order. Multiworker
+runs require a loader supporting `load --workers N PATH BUDGET REPEATS
+OUTPUT [NAMES ...]`. Output `-` disables the untimed binary export.
+
+```sh
+B=build/large-files
+"$PY" "$T/validate.py" --workers 8 --out valid-eight
+# After changing the reader, freeze a distinct candidate.
+"$PY" "$T/build.py" --out "$B/candidate"
+"$PY" "$T/validate.py" --binary "$B/candidate/load" --workers 8 --out valid-new
+"$PY" "$T/run.py" --workers 8 --candidate "$B/candidate/load" --out paired --rounds 7
+"$PY" "$T/summarize.py" "$B/paired" --validation "$B/valid-eight" \
+    --candidate-validation "$B/valid-new"
+```
+
+Pass `--cases ember-narrow nf-wide` to restrict the workloads in either
+step. Use `--engines pyroquet` for direct paired comparisons without the
+other timed engines. Both loaders must still pass independent validation.
+
+Each trial uses a new process, one warmup, one timed materialization and
+a check of both output dimensions. Timing excludes table destruction.
+PyArrow loads a full table. DuckDB includes opening the connection,
+materializing the Arrow result and closing the connection. Fastparquet
+participates in validation only. Hash checks and warmups warm the page
+cache. No cold-read claim follows from these runs.
+
+`run.py` randomizes the serial order, sets CPU affinity and records child
+CPU time, peak RSS from `wait4` and sampled I/O counters. A child failure,
+incorrect dimensions, swapping or recorded interference rejects a sample
+and gives a nonzero runner exit. Retain the raw data. The summary counts
+all observations, uses accepted observations for timings, and compares
+only matched accepted rounds. Review evidence before using a median.
+PID namespaces can obscure other processes. The runner also compares
+busy time on the selected CPUs against the child CPU time.
+
+## Value checks and profiling
+
+Validation saves nine bytes per selected cell in temporary columns,
+then compares every row, column name, scalar type, null position and
+value against independent readers. Allow enough space for one projection.
+PyArrow and DuckDB read 65,536-row batches. PyArrow must match floating
+bits exactly. DuckDB NaN payloads are outside the comparison. Fastparquet
+loads a column at a time and may conflate floating NaNs and nulls. Its
+documented fixture-specific exception is matched by file hash, library
+version, field and error. The outcome remains a nonpass. Summaries require
+fully validated cases and matching binary, manifest and worker identities.
+
+```sh
+"$PY" "$T/instrument.py"
+"$PY" "$T/profile_validate.py"
+"$PY" "$T/profile.py"
+"$PY" -m unittest discover -s "$T" -p test_summary.py
+```
+
+Instrumentation changes a disposable copy of the exact source snapshot.
+`profile_validate.py` checks the single-worker profile build against saved
+column digests and metadata. Diagnostic timers perturb execution. Use
+`--build PATH` for a separate cohort and `--out PATH` on the two profiling
+commands for fresh output directories. `profile.py` samples user cycles
+with perf and records permission failures before trying Callgrind. Add
+`--call-graph` only if DWARF profiling is available. Sample fractions differ
+from elapsed time fractions.
+
+The September 2026 measurements and their limitations remain in the
+local `docs/private/investigations/large-file-baseline-20260918.md` archive.
