@@ -22,9 +22,8 @@ Artifacts are written to `build/conda/linux-64/`.
 The published builds of NuMojo and mojo-snappy target Mojo 1.2. Until compatible
 packages are available, Pixi and Rattler both use the same local recipes in
 `conda.recipe/numojo` and `conda.recipe/mojo-snappy`. Each recipe checks its
-source archive against a SHA-256 digest. The NuMojo snapshot uses the 1.3
-pointer and closure APIs. A small build patch introduces temporaries where
-formatting would otherwise borrow and overwrite the same string.
+source archive against a SHA-256 digest. The pinned upstream NuMojo revision
+targets Mojo 1.3.0 and MAX core 26.8.0 and builds without local patches.
 
 All three packages live in the output channel. Keep the two dependency packages
 with the Pyroquet artifact. Pyroquet pins their build strings and includes no
@@ -33,7 +32,7 @@ the packages published on modular-community.
 
 To test the local artifact, add the absolute `file:///.../build/conda` channel
 before the Modular and conda-forge channels in a fresh Pixi
-project, then add `pyroquet ==0.2.0 mojo130_0`. Set the following in the consumer manifest
+project, then add `pyroquet ==0.2.0 mojo130_1`. Set the following in the consumer manifest
 so the native codec loader finds the environment's libraries:
 
 ```toml
@@ -61,7 +60,7 @@ install without using sibling checkouts.
 | Dependency | Pinned version |
 |---|---|
 | Mojo | 1.3.0 |
-| NuMojo | 0.12.0 at [cc7517d](https://github.com/Mojo-Numerics-and-Algorithms-group/NuMojo/commit/cc7517d1bbf4601f20df4590b8f23d30819edd7c) with the formatting patch (`mojo130_cc7517d_1`) |
+| NuMojo | 0.12.0 at [b377ba1](https://github.com/Mojo-Numerics-and-Algorithms-group/NuMojo/commit/b377ba1af5169bedf7ccd2dd2f4887159a58e17a) (`mojo130_b377ba1_2`) |
 | mojo-snappy | 0.2.1 (`mojo130_1`) |
 | MAX core (required by NuMojo) | 26.8.0 |
 | zlib | 1.3.2 |

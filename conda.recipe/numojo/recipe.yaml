@@ -4,14 +4,12 @@ package:
   version: 0.12.0
 
 source:
-  url: https://github.com/Mojo-Numerics-and-Algorithms-group/NuMojo/archive/cc7517d1bbf4601f20df4590b8f23d30819edd7c.tar.gz
-  sha256: fa45e4ce184e328d75a0e9511900eef2890a0f2c2d6f233d22e8747e37bd0a10
-  patches:
-    - signed-values.patch
+  url: https://github.com/Mojo-Numerics-and-Algorithms-group/NuMojo/archive/b377ba1af5169bedf7ccd2dd2f4887159a58e17a.tar.gz
+  sha256: 0956bb1019d6811163d7b1ba588ac813896c2505190d1fbe718c57e6ee17d6a3
 
 build:
-  number: 1
-  string: mojo130_cc7517d_1
+  number: 2
+  string: mojo130_b377ba1_2
   script:
     - mkdir -p "$PREFIX/lib/mojo"
     - mojo precompile -I "$PREFIX/lib/mojo" numojo -o "$PREFIX/lib/mojo/numojo.mojoc"

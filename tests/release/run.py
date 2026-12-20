@@ -24,7 +24,7 @@ PYTHON = ROOT / 'build/oracle-uv/bin/python'
 PINNED = {
     'mojo-compiler': ('1.3.0', 'release'),
     'max-core': ('26.8.0', 'release'),
-    'numojo': ('0.12.0', 'mojo130_cc7517d_1'),
+    'numojo': ('0.12.0', 'mojo130_b377ba1_2'),
     'mojo-snappy': ('0.2.1', 'mojo130_1'),
 }
 
