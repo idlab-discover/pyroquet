@@ -26,6 +26,12 @@ The bootstrap script installs the pinned toolchain and development readers.
 Pixi builds NuMojo and mojo-snappy from checksum-pinned sources.
 Existing environments are checked against the pins.
 
+The [Flywheel](https://github.com/Str-Gen/flywheel) integration test reads
+Parquet pages through bounded file windows. Run `pixi run --locked test-flywheel`
+from a Git checkout to fetch the pinned submodule at `deps/flywheel` and
+check the page contents. The same test runs in `pixi run --locked check`.
+The core reader and the Conda package remain independent of Flywheel.
+
 The release workflow builds a Conda package and attaches it to a draft GitHub
 release after qualification. See [building and distribution](docs/distribution.md)
 for dependency pins and using the precompiled library.

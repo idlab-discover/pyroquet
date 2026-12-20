@@ -7,6 +7,8 @@ version = "0.2.0"
 preview = ["pixi-build"]
 
 [tasks]
+deps = "test -f deps/flywheel/src/flywheel/__init__.mojo || git submodule update --init -- deps/flywheel"
+test-flywheel = { cmd = "mojo run --target-accelerator=none -D ASSERT=all -I src -I tests -I deps/flywheel/src tests/integration/test_flywheel.mojo", depends-on = ["deps"] }
 check-release = "build/oracle-uv/bin/python tests/release/run.py"
 check-release-large = "build/oracle-uv/bin/python tests/release/run.py --large"
 generate-float16-fixtures = "build/oracle-uv/bin/python tests/float16_fixture_oracle.py --generate"
@@ -44,7 +46,7 @@ test-hybrid = "mojo run -D ASSERT=all -I src tests/test_hybrid.mojo"
 test-table-write = "mojo run -D ASSERT=all -I src tests/test_table_write.mojo"
 test-numeric-write = "mojo run -D ASSERT=all -I src tests/test_numeric_write.mojo"
 test-publication = "mojo run -D ASSERT=all -I src tests/test_publication.mojo"
-check = { depends-on = ["test-float16", "test-zstd", "test-numeric-mutation", "test-failure-propagation", "test-enums", "test-strings", "test-nested-table", "test-nested-levels", "test-nested-read", "test-nested-write", "smoke", "test-storage", "test-table", "test-parallel", "test-compact", "test-metadata", "test-pages", "test-packed-validity", "test-snappy-pages", "test-hybrid", "test-delta", "test-decoder-bulk", "test-decoder-dictionary", "test-dictionary-gather", "test-nullable-dictionary", "test-numojo", "test-publication", "test-numeric-write", "test-table-write", "test-binary", "test-gzip-writes", "test-gzip-reads"] }
+check = { depends-on = ["test-flywheel", "test-float16", "test-zstd", "test-numeric-mutation", "test-failure-propagation", "test-enums", "test-strings", "test-nested-table", "test-nested-levels", "test-nested-read", "test-nested-write", "smoke", "test-storage", "test-table", "test-parallel", "test-compact", "test-metadata", "test-pages", "test-packed-validity", "test-snappy-pages", "test-hybrid", "test-delta", "test-decoder-bulk", "test-decoder-dictionary", "test-dictionary-gather", "test-nullable-dictionary", "test-numojo", "test-publication", "test-numeric-write", "test-table-write", "test-binary", "test-gzip-writes", "test-gzip-reads"] }
 test-numojo = "mojo run -D ASSERT=all -I src tests/test_numojo.mojo"
 test-pages = "mojo run -D ASSERT=all -I src tests/test_pages.mojo"
 test-metadata = "mojo run -D ASSERT=all -I src tests/test_metadata.mojo"

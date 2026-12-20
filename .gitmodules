@@ -1,0 +1,3 @@
+[submodule "deps/flywheel"]
+	path = deps/flywheel
+	url = https://github.com/Str-Gen/flywheel.git
