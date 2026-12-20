@@ -12,7 +12,7 @@ Mojo; GZIP and ZSTD use their C codec libraries. This checkout targets
 
 ## Get started
 
-Install Git, Python 3, [Pixi](https://pixi.sh) **0.80.0** and
+Install Git, Python 3, [Pixi](https://pixi.sh) **0.87.0** and
 [uv](https://docs.astral.sh/uv/) **0.12.10**, then:
 
 ```sh

@@ -52,7 +52,7 @@ build or submitted PR does not establish that the package is published.
 
 ## Reproducible setup
 
-The supported target is Linux x86-64. Install Git, Python 3, Pixi 0.80.0 and
+The supported target is Linux x86-64. Install Git, Python 3, Pixi 0.87.0 and
 uv 0.12.10, then run `python3 tools/bootstrap.py` from a clean checkout.
 Bootstrap installs the locked Pixi environment and sets up pinned independent
 readers in `build/oracle-uv`. Pixi builds both Mojo dependencies on first
@@ -95,7 +95,11 @@ and qualification, not library execution.
 
 ## CI and release qualification
 
-GitHub Actions uses pinned action revisions and Pixi 0.80.0 on Ubuntu 24.04.
+Dependabot checks action versions weekly. After changing action references
+manually, run [`gh actions-lock`](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies)
+and commit `.github/workflows/actions.lock` with the workflows.
+
+GitHub Actions uses pinned action revisions and Pixi 0.87.0 on Ubuntu 24.04.
 Every run performs ordinary qualification. Runs on `main` and version tags also
 perform the mandatory large-file gate using the same frozen exporter. On other
 branches, manual dispatch can enable large qualification.

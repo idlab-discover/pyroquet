@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bootstrap the pinned Linux x86-64 development environment without replacing it.
 
-Requires Python 3, Pixi 0.80.0 and uv 0.12.10. Mojo dependencies come from the
+Requires Python 3, Pixi 0.87.0 and uv 0.12.10. Mojo dependencies come from the
 locked Pixi environment. An existing oracle environment is verified, never reinstalled.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON_VERSION = '3.12.13'
-PIXI_VERSION = '0.80.0'
+PIXI_VERSION = '0.87.0'
 UV_VERSION = '0.12.10'
 
 
@@ -73,7 +73,7 @@ def tool_version(tool, expected):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pixi', default='pixi', help='Path to Pixi 0.80.0')
+    parser.add_argument('--pixi', default='pixi', help='Path to Pixi 0.87.0')
     parser.add_argument('--uv', default='uv', help='Path to uv 0.12.10')
     args = parser.parse_args()
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':

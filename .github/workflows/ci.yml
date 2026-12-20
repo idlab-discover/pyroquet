@@ -16,6 +16,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PIXI_VERSION: v0.87.0
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
@@ -25,17 +28,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e # v0.10.2
+      - uses: actions/checkout@v7.0.1
         with:
-          pixi-version: v0.80.0
+          persist-credentials: false
+      - uses: prefix-dev/setup-pixi@v0.11.4
+        with:
+          pixi-version: ${{ env.PIXI_VERSION }}
           locked: true
-      - name: Install pinned development package manager
-        run: |
-          python3 -m venv "$RUNNER_TEMP/pyroquet-uv-tools"
-          "$RUNNER_TEMP/pyroquet-uv-tools/bin/python" -m pip install 'uv==0.12.10'
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.12.10"
+          enable-cache: false
       - name: Bootstrap compiler and independent readers
-        run: python3 tools/bootstrap.py --uv "$RUNNER_TEMP/pyroquet-uv-tools/bin/uv"
+        run: python3 tools/bootstrap.py
       - name: Bootstrap safety controls
         run: python3 -m unittest discover -s tests/bootstrap -p 'test_*.py'
       - name: Ordinary release checks
@@ -43,7 +48,7 @@ jobs:
       - name: Large candidate checks using the same frozen exporter
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.large)
         run: pixi run --locked check-release-large
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: linux-x86-64-qualification-evidence
@@ -68,10 +73,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: prefix-dev/setup-pixi@d3f436a425481402e6a95a1d1fc10331c708cd9e # v0.10.2
+      - uses: actions/checkout@v7.0.1
         with:
-          pixi-version: v0.80.0
+          persist-credentials: false
+      - uses: prefix-dev/setup-pixi@v0.11.4
+        with:
+          pixi-version: ${{ env.PIXI_VERSION }}
           environments: packaging
           locked: true
       - name: Build Conda package and test an isolated installation
@@ -82,7 +89,7 @@ jobs:
           cd build/conda/linux-64
           sha256sum ./*.conda > SHA256SUMS
           git rev-parse HEAD > SOURCE_COMMIT
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: pyroquet-conda-linux-64
           path: |
