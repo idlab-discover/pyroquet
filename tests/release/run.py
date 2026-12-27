@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,32 @@ def git(*args, cwd=ROOT):
     return subprocess.check_output(['git', *args], cwd=cwd, text=True).strip()
 
 
+def io_uring_package(prefix):
+    """Identify the installed build of the recipe that Flywheel's submodule pins."""
+    recipe = (ROOT / 'deps/flywheel/deps/io_uring/conda.recipe/recipe.yaml').read_text()
+    version = re.search(r'^  version: "([^"]+)"$', recipe, re.MULTILINE)[1]
+    records = list((prefix / 'conda-meta').glob('mojo-io-uring-*.json'))
+    if len(records) != 1:
+        raise RuntimeError(f'mojo-io-uring: expected one installed package, got {records}')
+    meta = json.loads(records[0].read_text())
+    if meta['version'] != version:
+        raise RuntimeError(f"mojo-io-uring: installed {meta['version']}, but the submodule has {version}")
+    return {key: meta.get(key) for key in ('version', 'build', 'url', 'sha256')}
+
+
+def submodules():
+    """Return each nested commit, which must be the one its parent pins."""
+    commits = {}
+    for line in subprocess.check_output(['git', 'submodule', 'status', '--recursive'], cwd=ROOT, text=True).splitlines():
+        if line[0] != ' ':
+            raise RuntimeError('Submodule is missing or not at its pinned commit: ' + line)
+        commit, path = line.split()[:2]
+        commits[path] = commit
+    if 'deps/flywheel/deps/io_uring' not in commits:
+        raise RuntimeError('The nested io_uring submodule is missing')
+    return commits
+
+
 def identity():
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
         raise RuntimeError('The qualification target is Linux x86-64')
@@ -54,6 +81,7 @@ def identity():
             raise RuntimeError(f'{name}: expected installed package {version} {build}')
         meta = json.loads(record.read_text())
         deps[name] = {key: meta[key] for key in ('version', 'build', 'url', 'sha256')}
+    deps['mojo-io-uring'] = io_uring_package(prefix)
     versions = {}
     for line in (ROOT / 'tests/oracle-requirements.txt').read_text().splitlines():
         line = line.strip()
@@ -66,6 +94,7 @@ def identity():
         versions[name] = actual
     runtime = {name: digest(prefix / name) for name in (
         'bin/mojo', 'lib/mojo/std.mojoc', 'lib/mojo/mojo_snappy.mojoc', 'lib/mojo/numojo.mojoc',
+        'lib/mojo/io_uring.mojoc',
         'lib/libKGENCompilerRTShared.so', 'lib/libz.so.1', 'lib/libzstd.so.1',
         'lib/libMSupportGlobals.so', 'lib/libAsyncRTRuntimeGlobals.so',
         'lib/libAsyncRTMojoBindings.so',
@@ -79,7 +108,7 @@ def identity():
             if parts and parts[0].startswith('/'):
                 runtime[parts[0]] = digest(parts[0])
     return {'commit': git('rev-parse', 'HEAD'),
-            'dirty': git('status', '--porcelain'), 'sources': sources,
+            'dirty': git('status', '--porcelain'), 'sources': sources, 'submodules': submodules(),
             'dependencies': deps, 'runtime': runtime, 'oracles': versions,
             'python': sys.version, 'platform': platform.platform(),
             'compiler': subprocess.check_output(['pixi', 'run', 'mojo', '--version'], cwd=ROOT, text=True).strip()}
@@ -179,12 +208,19 @@ def native_checks(gate):
         gate.run('generate-' + name, [PYTHON, f'tests/{name}_fixture_oracle.py', '--generate'])
     for source in sorted((ROOT / 'tests').glob('test_*.mojo')):
         binary = gate.build(str(source.relative_to(ROOT)), source.stem)
-        gate.run(source.stem, [binary])
+        env = dict(os.environ, PYROQUET_EXPECT_READ_METHOD='uring') if source.stem == 'test_read_ahead' else None
+        gate.run(source.stem, [binary], env=env)
+    # Containers often block io_uring. Every reader must then work with pread.
+    fallback = dict(os.environ, PYROQUET_EXPECT_READ_METHOD='pread')
+    for name in ('read_ahead', 'parallel', 'numojo', 'pages', 'metadata', 'binary_io', 'string_io',
+                 'enum_io', 'nested_read', 'gzip_reads', 'zstd', 'float16'):
+        gate.run('without-io_uring-' + name, [PYTHON, 'tests/without_io_uring.py',
+                                              gate.out / 'bin' / ('test_' + name)], env=fallback)
     # The acceptance seams also run with language assertions removed.
     for name in ('numeric_mutation', 'boolean_column', 'float16', 'zstd',
                  'packed_validity', 'nullable_dictionary', 'dictionary_gather',
                  'snappy_pages', 'delta', 'publication', 'numeric_write', 'table_write',
-                 'parallel'):
+                 'parallel', 'read_ahead'):
         binary = gate.build(f'tests/test_{name}.mojo', 'noassert-' + name, 'none')
         gate.run('noassert-' + name, [binary])
     for source in sorted((ROOT / 'tests').glob('check_*ownership.py')):
