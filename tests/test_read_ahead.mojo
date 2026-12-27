@@ -5,7 +5,13 @@ from std.pathlib import Path
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
 from io_uring import FileRange, SharedFile
 from numojo.routines.creation import empty
-from pyroquet.format import inspect_column_pages, inspect_metadata
+from pyroquet.compression import compress
+from pyroquet.format import (
+    PageHeader,
+    inspect_column_pages,
+    inspect_metadata,
+)
+from pyroquet.format.flat_pages import _page_body
 from pyroquet.format.pages import PageLimits, PageLocation
 from pyroquet.io.read_ahead import (
     DIRECT_WINDOWS,
@@ -185,7 +191,32 @@ def test_bound_does_not_grow_with_the_chunk() raises:
                     assert_true(reader._buffers <= windows)
                     assert_true(len(reader._windows) <= windows)
                     assert_true(reader._queue.pending() <= windows)
-                    assert_true(len(reader._page) <= 30000)
+                    assert_true(reader._page.capacity() <= 30000)
+
+
+def test_page_buffers_have_the_exact_size() raises:
+    with TestDirectory() as directory:
+        var path = directory + "/bytes"
+        _write_pattern(path, BIG)
+        var plan = ReadPlan([[FileRange(0, BIG)]])
+        var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+        _ = reader.next_column()
+        reader.next_chunk()
+        var at = 0
+        for length in [200_000, 210_000, 210_001]:
+            _check(reader.take(at, length), at, length)
+            assert_true(reader._page.capacity() <= 210_001)
+            at += length
+    var workspace = List[UInt8]()
+    for length in [100_000, 100_001, 5]:
+        var body = List[UInt8](length=length, fill=7)
+        var stored = compress(1, body, 1_000_000)
+        var header = PageHeader()
+        header.page_type = 0
+        header.compressed_page_size = len(stored)
+        header.uncompressed_page_size = length
+        assert_equal(len(_page_body(stored[:], header, 1, workspace)), length)
+        assert_true(workspace.capacity() <= 100_001)
 
 
 def test_abandoned_columns_leave_later_ones_intact() raises:

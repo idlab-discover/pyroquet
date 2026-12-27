@@ -29,7 +29,10 @@ decoder needs next out of the CPU's cache, which was slower even on files that
 came from the drive.
 """
 comptime DIRECT_WINDOWS = 8
-"""The windows for direct I/O, where nothing else reads ahead."""
+"""The windows for direct I/O, where nothing else reads ahead.
+
+The queue allocates as much again if a chunk isn't aligned, which is usual.
+"""
 
 
 # _get_owned_interior is private to the standard library, so keep it here. It
@@ -220,6 +223,10 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
                 .unsafe_origin_cast[origin](),
                 length=length,
             )
+        if self._page.capacity() < length:
+            # Growing would double the size, and copy the previous page.
+            self._page = []
+            self._page.reserve(length)
         self._page.resize(unsafe_uninit_length=length)
         var done = 0
         while True:

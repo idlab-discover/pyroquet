@@ -108,10 +108,7 @@ def _load_group(
         except error:
             stopped.unsafe_offset(worker)[] = error^
 
-    if readers == 1:
-        work(0)
-    else:
-        parallelize(work, readers, readers)
+    parallelize(work, readers, readers)
     # Preserve projection order, including which malformed column wins.
     for i in range(count):
         if errors[i]:
@@ -146,8 +143,8 @@ def load_table(
     Besides that, budget for one stored and one decoded page per worker.
 
     Set direct to bypass the page cache with O_DIRECT, for a large file that
-    isn't cached and won't be read again soon. Read-ahead then holds 1 MiB per
-    worker. This raises if the filesystem doesn't support it.
+    isn't cached and won't be read again soon. Read-ahead then holds up to
+    2 MiB per worker. This raises if the filesystem doesn't support it.
     """
     if workers < 1:
         raise Error("Expected a positive worker count")
@@ -236,16 +233,27 @@ def load_table(
     var file = source^.share(direct=direct)
     var windows = DIRECT_WINDOWS if direct else WINDOWS
     var columns = List[Column](capacity=len(indices))
+    # Decode numeric columns in parallel if there are several in a row. One reader
+    # on this thread handles everything between those.
+    var numeric = [
+        _binary_kind(metadata.schema[index]) < 0 for index in indices
+    ]
+    var parallel = List[Bool](capacity=len(indices))
+    for i in range(len(indices)):
+        parallel.append(
+            workers > 1
+            and numeric[i]
+            and (
+                (i > 0 and numeric[i - 1])
+                or (i + 1 < len(indices) and numeric[i + 1])
+            )
+        )
     var i = 0
     while i < len(indices):
-        var binary = _binary_kind(metadata.schema[indices[i]]) >= 0
         var end = i + 1
-        while (
-            end < len(indices)
-            and (_binary_kind(metadata.schema[indices[end]]) >= 0) == binary
-        ):
+        while end < len(indices) and parallel[end] == parallel[i]:
             end += 1
-        if not binary:
+        if parallel[i]:
             _load_group(
                 file,
                 windows,
@@ -266,6 +274,20 @@ def load_table(
         var workspace = List[UInt8]()
         while reader.next_column():
             var index = indices[i]
+            if numeric[i]:
+                columns.append(
+                    _numeric_column(
+                        reader,
+                        workspace,
+                        metadata,
+                        index,
+                        leaves[i],
+                        max_output_bytes,
+                        page_limits,
+                    )
+                )
+                i += 1
+                continue
             var kind = _binary_kind(metadata.schema[index])
             var overhead = _binary_overhead(
                 Int(metadata.num_rows), kind, max_output_bytes

@@ -210,6 +210,10 @@ def _page_body[
                 raise Error("V2 levels exceed page body")
         case _:
             raise Error("Expected a data page")
+    if workspace.capacity() < h.uncompressed_page_size:
+        # Release the smaller buffer first. Decoding allocates the exact size
+        # after it has checked it.
+        workspace = []
     workspace.clear()
     workspace.extend(bytes[:levels])
     decompress(

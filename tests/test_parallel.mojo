@@ -139,6 +139,40 @@ def test_order_and_budget() raises:
         assert_equal(empty_table.num_rows(), ROWS)
 
 
+def test_isolated_numeric_columns_among_binary_ones() raises:
+    with TestDirectory() as directory:
+        var path = directory + "/mixed.parquet"
+        _write(path)
+        var projections: List[List[Int]] = [
+            [1, -1, 2],
+            [-1, 4],
+            [0, 3, -1, 5],
+            [2, -1, 1, 0],
+            [3],
+        ]
+        for keys in projections:
+            var names = List[String]()
+            for key in keys:
+                names.append("raw" if key < 0 else String("m.", key))
+            for n in [1, 2, 5]:
+                var table = load_table(path, names.copy(), workers=n)
+                assert_equal(table.num_columns(), len(keys))
+                for j in range(len(keys)):
+                    ref column = table.column(j)
+                    assert_equal(column.name(), names[j])
+                    for i in range(ROWS):
+                        if keys[j] < 0:
+                            assert_equal(column.binary().value(i)[0], UInt8(i))
+                            continue
+                        var value = column.numeric[DType.float32]().value(i)
+                        assert_equal(Bool(value), (i + keys[j]) % 7 != 0)
+                        if value:
+                            assert_equal(
+                                bitcast[DType.uint32](value.value()),
+                                _bits(keys[j], i),
+                            )
+
+
 def _failure(path: String, order: List[String], n: Int) raises -> String:
     try:
         _ = load_table(path, order.copy(), workers=n)

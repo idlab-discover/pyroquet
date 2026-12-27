@@ -49,6 +49,8 @@ def decompress(
         if UInt64(expected) * 3 > UInt64(len(data)) * 64:
             raise Error("Snappy declared length exceeds maximum expansion")
     var start = len(output)
+    # Resizing alone could double the capacity.
+    output.reserve(start + expected)
     output.resize(unsafe_uninit_length=start + expected)
     # Every decoder below fills this span completely, or raises.
     var target = Span(output)[start:]
