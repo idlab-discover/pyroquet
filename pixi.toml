@@ -77,7 +77,9 @@ LD_LIBRARY_PATH = "$CONDA_PREFIX/lib"
 rattler-build = "==0.76.1"
 
 [feature.packaging.tasks]
-conda-build = "rattler-build build --recipe-dir conda.recipe --output-dir build/conda -c https://conda.modular.com/max -c conda-forge"
+# The io_uring recipe comes first, because pyroquet finds that package in the
+# output directory, which Rattler-Build also uses as a channel.
+conda-build = "rattler-build build --recipe deps/flywheel/deps/io_uring/conda.recipe/recipe.yaml --output-dir build/conda -c https://conda.modular.com/max -c conda-forge && rattler-build build --recipe-dir conda.recipe --output-dir build/conda -c https://conda.modular.com/max -c conda-forge"
 
 [environments]
 packaging = { features = ["packaging"], solve-group = "default" }

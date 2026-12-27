@@ -38,6 +38,26 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual(bootstrap.prepare_oracle(root, 'unused'), actual)
                 run.assert_not_called()
 
+    def test_present_submodules_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            recipe = root / 'deps/flywheel/deps/io_uring/conda.recipe/recipe.yaml'
+            recipe.parent.mkdir(parents=True); recipe.write_text('')
+            with patch.object(bootstrap, 'run') as run:
+                bootstrap.prepare_submodules(root)
+                run.assert_not_called()
+
+    def test_missing_submodules_are_fetched_recursively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(bootstrap, 'run') as run:
+                with self.assertRaisesRegex(RuntimeError, 'recurse-submodules'):
+                    bootstrap.prepare_submodules(root)
+                run.assert_not_called()
+                (root / '.git').mkdir()
+                bootstrap.prepare_submodules(root)
+                self.assertIn('--recursive', run.call_args.args[0])
+
     def test_exact_tool_version_is_required(self):
         with patch.object(bootstrap.subprocess, 'check_output', return_value='uv 0.12.9 (build)'):
             with self.assertRaisesRegex(RuntimeError, 'expected version 0.12.10'):
