@@ -69,6 +69,17 @@ materializing the Arrow result and closing the connection. Fastparquet
 participates in validation only. Hash checks and warmups warm the page
 cache. No cold-read claim follows from these runs.
 
+Add `--cold` to measure loads from the drive. The runner then evicts the file
+before each trial, checks with `mincore` that no page of it is left, and times
+the first load of a new process. This needs `--engines pyroquet`. Kernel threads
+decrypt and verify those reads, so their CPU time is recorded and doesn't count
+as interference. `--candidate-direct` lets the candidate bypass the page cache.
+
+```sh
+"$PY" "$T/run.py" --cold --workers 8 --engines pyroquet --binary "$B/before/load" \
+    --candidate "$B/candidate/load" --out cold --rounds 7
+```
+
 `run.py` randomizes the serial order, sets CPU affinity and records child
 CPU time, peak RSS from `wait4` and sampled I/O counters. A child failure,
 incorrect dimensions, swapping or recorded interference rejects a sample

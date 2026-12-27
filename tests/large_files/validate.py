@@ -22,6 +22,7 @@ parser.add_argument("--binary", default=str(B / "load"))
 parser.add_argument("--out", default="validation")
 parser.add_argument("--cases", nargs="*")
 parser.add_argument("--workers", type=int, default=1)
+parser.add_argument("--direct", action="store_true", help="Bypass the page cache")
 a = parser.parse_args()
 if a.workers < 1:
     parser.error("--workers must be positive")
@@ -31,6 +32,8 @@ if a.cases and not set(a.cases) <= set(c["case"] for c in cases):
 if not cases:
     parser.error("Empty workload manifest")
 options = ["--workers", str(a.workers)] if a.workers != 1 else []
+if a.direct:
+    options.append("--direct")
 out = B / a.out
 out.mkdir(parents=True, exist_ok=False)
 results = []
@@ -46,6 +49,7 @@ def file_hash(path):
         dict(
             binary=a.binary,
             workers=a.workers,
+            direct=a.direct,
             binary_sha256=file_hash(a.binary),
             manifest_sha256=file_hash(P / "manifest.json"),
             validator_sha256=file_hash(__file__),

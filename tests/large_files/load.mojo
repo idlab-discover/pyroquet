@@ -12,9 +12,12 @@ def main() raises:
     if len(args) > 2 and args[1] == "--workers":
         workers = Int(args[2])
         base = 3
+    var direct = len(args) > base and args[base] == "--direct"
+    base += Int(direct)
     if len(args) < base + 4 or workers < 1:
         raise Error(
-            "Usage: load [--workers N] PATH BUDGET REPEATS OUTPUT [NAMES ...]"
+            "Usage: load [--workers N] [--direct] PATH BUDGET REPEATS OUTPUT"
+            " [NAMES ...]"
         )
     var names = List[String]()
     for i in range(base + 4, len(args)):
@@ -25,7 +28,11 @@ def main() raises:
     for iteration in range(repetitions + 1):
         var start = perf_counter_ns()
         var table = load_table(
-            args[base], names.copy(), Int(args[base + 1]), workers=workers
+            args[base],
+            names.copy(),
+            Int(args[base + 1]),
+            workers=workers,
+            direct=direct,
         )
         var elapsed = perf_counter_ns() - start
         print(

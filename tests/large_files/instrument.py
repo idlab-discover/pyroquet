@@ -67,24 +67,20 @@ def instrument(source):
     path = package / "numojo_io.mojo"
     text = page_times(path.read_text())
     text = replace(
-        text, "from std.io.file import FileHandle", timer + "from std.io.file import FileHandle"
+        text,
+        "from numojo.routines.creation import empty",
+        timer + "from numojo.routines.creation import empty",
     )
     text = measure(
         text,
-        "    var next = cursor.next(file[])",
-        "    if not next:\n        return None",
+        "            var next = cursor.next(reader)",
+        "            if not next:\n                break",
         "header",
     )
     text = measure(
         text,
-        "    var bytes = file[].read_bytes(",
-        "    if len(bytes) != header.compressed_page_size:",
-        "read",
-    )
-    text = measure(
-        text,
-        "            bytes = _page_body(",
-        "            if header.page_type == PageType.DICTIONARY_PAGE:",
+        "            var bytes = _page_body(",
+        "            if header.page_type == PageType.DICTIONARY_PAGE:\n                dictionary",
         "codec",
     )
     text = measure(
@@ -121,11 +117,27 @@ def instrument(source):
     path = package / "table_io.mojo"
     text = replace(
         path.read_text(),
-        "from std.io.file import FileHandle",
-        timer + "from std.io.file import FileHandle",
+        "from compact_protocol import CompactLimits",
+        timer + "from compact_protocol import CompactLimits",
     )
     text = measure(
-        text, '    var file = open(path, "r")', "    var indices = List[Int]()", "metadata"
+        text, "    var source = FileSource(path)", "    var names = List[String]()", "metadata"
+    )
+    path.write_text(text)
+    # Waiting happens inside the header and codec phases, which include it.
+    path = package / "io/read_ahead.mojo"
+    text = replace(path.read_text(), "from std.atomic", timer + "from std.atomic")
+    text = replace(
+        text,
+        """        guard case .some(var done) = self._queue.wait() else:
+            raise Error("A requested window is missing")
+""",
+        """        var read_start = perf_counter_ns()
+        var waited = self._queue.wait()
+        print("PHASE read", perf_counter_ns() - read_start)
+        guard case .some(var done) = waited^ else:
+            raise Error("A requested window is missing")
+""",
     )
     path.write_text(text)
 
