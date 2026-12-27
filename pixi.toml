@@ -46,12 +46,14 @@ test-hybrid = "mojo run -D ASSERT=all -I src tests/test_hybrid.mojo"
 test-table-write = "mojo run -D ASSERT=all -I src tests/test_table_write.mojo"
 test-numeric-write = "mojo run -D ASSERT=all -I src tests/test_numeric_write.mojo"
 test-publication = "mojo run -D ASSERT=all -I src tests/test_publication.mojo"
-check = { depends-on = ["test-flywheel", "test-float16", "test-zstd", "test-numeric-mutation", "test-failure-propagation", "test-enums", "test-strings", "test-nested-table", "test-nested-levels", "test-nested-read", "test-nested-write", "smoke", "test-storage", "test-table", "test-parallel", "test-compact", "test-metadata", "test-pages", "test-packed-validity", "test-snappy-pages", "test-hybrid", "test-delta", "test-decoder-bulk", "test-decoder-dictionary", "test-dictionary-gather", "test-nullable-dictionary", "test-numojo", "test-publication", "test-numeric-write", "test-table-write", "test-binary", "test-gzip-writes", "test-gzip-reads"] }
+check = { depends-on = ["test-flywheel", "test-float16", "test-zstd", "test-numeric-mutation", "test-failure-propagation", "test-enums", "test-strings", "test-nested-table", "test-nested-levels", "test-nested-read", "test-nested-write", "smoke", "test-storage", "test-table", "test-read-ahead", "test-read-fallback", "test-parallel", "test-compact", "test-metadata", "test-pages", "test-packed-validity", "test-snappy-pages", "test-hybrid", "test-delta", "test-decoder-bulk", "test-decoder-dictionary", "test-dictionary-gather", "test-nullable-dictionary", "test-numojo", "test-publication", "test-numeric-write", "test-table-write", "test-binary", "test-gzip-writes", "test-gzip-reads"] }
 test-numojo = "mojo run -D ASSERT=all -I src tests/test_numojo.mojo"
 test-pages = "mojo run -D ASSERT=all -I src tests/test_pages.mojo"
 test-metadata = "mojo run -D ASSERT=all -I src tests/test_metadata.mojo"
 test-compact = "mojo run -D ASSERT=all -I src tests/test_compact.mojo"
 package-compact = "mkdir -p build && mojo precompile src/compact_protocol -o build/compact_protocol.mojoc"
+test-read-ahead = "mojo run -D ASSERT=all -I src tests/test_read_ahead.mojo"
+test-read-fallback = { cmd = "python tests/without_io_uring.py mojo run -D ASSERT=all -I src tests/test_read_ahead.mojo", env = { PYROQUET_EXPECT_READ_METHOD = "pread" } }
 test-parallel = "mojo run -D ASSERT=all -I src tests/test_parallel.mojo"
 test-table = "mojo run -D ASSERT=all -I src tests/test_table.mojo"
 smoke = "mojo run -I src tests/smoke.mojo"
