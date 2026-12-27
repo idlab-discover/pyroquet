@@ -111,11 +111,18 @@ struct CompactReader(Movable):
     def remaining(self) -> Int:
         return len(self._data) - self._pos
 
-    def _require(self, condition: Bool, message: String) raises:
+    # Footers of wide tables run millions of these checks. Keep them inline, and
+    # build a message only for the one that fails.
+    @inline(.always)
+    def _require(self, condition: Bool, message: StaticString) raises:
         if not condition:
-            raise Error(
-                "Compact Protocol at byte " + String(self._pos) + ": " + message
-            )
+            raise self._error(message)
+
+    @inline(.never)
+    def _error(self, message: StaticString) -> Error:
+        return Error(
+            "Compact Protocol at byte " + String(self._pos) + ": " + message
+        )
 
     def _byte(mut self) raises -> UInt8:
         self._require(self.remaining() > 0, "truncated input")
