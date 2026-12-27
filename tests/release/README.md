@@ -11,7 +11,9 @@ Source must be committed; dependencies clean. Source/environment changes invalid
 ordinary qualification before large gate starts.
 
 Ordinary: all native tests, optimized assertion-disabled acceptance, ownership
-compile-fail checks, malformed codecs, packages, golden corpus inventory,
+compile-fail checks, reader tests again with io_uring blocked (must use `pread`;
+normal run must use io_uring, so host has to permit it), malformed codecs,
+packages, golden corpus inventory,
 complete three-reader comparison of deterministic small and 50–100 MiB fixtures.
 Large: two generated files >1 GiB on disk, complete comparisons in bounded oracle
 batches, repeated complete-load timings. Manifests specify native output budgets;

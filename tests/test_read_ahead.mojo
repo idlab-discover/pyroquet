@@ -317,15 +317,18 @@ def test_misuse_raises() raises:
 
 
 def _crosses(start: Int64, end: Int64) -> Bool:
-    """Return whether bytes [start, end) lie in more than one window."""
-    return Int(start) // WINDOW_BYTES != (Int(end) - 1) // WINDOW_BYTES
+    """Return whether bytes [start, end) lie in several windows of any load.
+
+    The windows of a lone worker are the largest, and smaller ones divide them.
+    """
+    var window = ReadAhead.buffered(1).window_bytes
+    return Int(start) // window != (Int(end) - 1) // window
 
 
 def test_page_headers_and_bodies_across_windows() raises:
     comptime ROWS = 400_000
     with TestDirectory() as directory:
         var header = False
-        var body = False
         # Small pages, until a header crosses. It takes about a tenth of them.
         for page_rows in range(40, 140):
             var path = String(directory, "/small-", page_rows, ".parquet")
@@ -337,24 +340,27 @@ def test_page_headers_and_bodies_across_windows() raises:
                 continue
             header = True
             _check_table(load_table(path), ROWS, 1)
+            _check_table(load_table(path, direct=True), ROWS, 1)
             break
-        # Pages of 1.2 MB are larger than all windows together.
+        assert_true(header)
+        # Pages of 1.2 MB are larger than all windows of one of two workers.
+        assert_true(1_200_000 > ReadAhead.buffered(2).bytes())
         for codec in [0, 1]:
             for page_rows in [30_011, 300_000]:
                 var path = String(
                     directory, "/", codec, "-", page_rows, ".parquet"
                 )
                 _save(path, ROWS, 2, page_rows, codec)
+                var body = False
                 for page in inspect_column_pages(path, 0, 1):
                     body |= _crosses(page.payload_offset, page.next_offset)
+                assert_true(body)
                 for workers in [1, 2]:
                     _check_table(load_table(path, workers=workers), ROWS, 2)
                 ref column = load_numeric[DType.uint32](path, "c1")
                 assert_equal(
                     column.value(ROWS - 1).value(), _value(1, ROWS - 1)
                 )
-        assert_true(header)
-        assert_true(body)
 
 
 def test_direct_reads_return_the_same_values() raises:
