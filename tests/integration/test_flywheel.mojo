@@ -21,7 +21,7 @@ def main() raises:
         )
         var pages = inspect_column_pages(path, 0, 0)
         assert_equal(len(pages), 3)
-        var source = FileWindows(path, method="pread", window_bytes=16)
+        var source = FileWindows(path, method=.pread, window_bytes=16)
         for i in range(len(pages)):
             var offset = Int(pages[i].payload_offset)
             var size = Int(pages[i].header.compressed_page_size)

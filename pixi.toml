@@ -7,7 +7,7 @@ version = "0.2.0"
 preview = ["pixi-build"]
 
 [tasks]
-deps = "test -f deps/flywheel/src/flywheel/__init__.mojo || git submodule update --init -- deps/flywheel"
+deps = "test -f deps/flywheel/deps/io_uring/conda.recipe/recipe.yaml || git submodule update --init --recursive -- deps/flywheel"
 test-flywheel = { cmd = "mojo run --target-accelerator=none -D ASSERT=all -I src -I tests -I deps/flywheel/src tests/integration/test_flywheel.mojo", depends-on = ["deps"] }
 check-release = "build/oracle-uv/bin/python tests/release/run.py"
 check-release-large = "build/oracle-uv/bin/python tests/release/run.py --large"
@@ -63,6 +63,7 @@ format = "mojo format src tests examples"
 mojo = "==1.3.0"
 numojo = { path = "conda.recipe/numojo" }
 mojo-snappy = { path = "conda.recipe/mojo-snappy" }
+mojo-io-uring = { path = "deps/flywheel/deps/io_uring/conda.recipe" }
 libzlib = "==1.3.2"
 zstd = "==1.5.7"
 max-core = "==26.8.0"
