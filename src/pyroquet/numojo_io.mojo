@@ -9,24 +9,23 @@ from .compression import validate_codec
 from std.memory import bitcast, unsafe_memcpy
 from std.sys import simd_width_of
 from std.sys.info import Endian
-from std.io.file import FileHandle
-from std.experimental.sync import Mutex
 from numojo.core.ndarray import NDArray
 from numojo.routines.creation import empty
 from compact_protocol import CompactLimits
-from .format.footer import _read_footer_bytes_from_file
-from .format.metadata import (
-    SchemaElement,
-    FileMetadata,
-    parse_metadata,
-    validate_file_ranges,
+from .format.metadata import SchemaElement, FileMetadata, _read_metadata
+from .format.pages import (
+    PageLimits,
+    PageHeader,
+    _ColumnPages,
+    _column_chunks,
 )
-from .format.pages import PageLimits, PageHeader, _ColumnPages
 from .format.hybrid import _HybridDecoder
 from .format.delta import _delta_decoder
 from .format.flat_pages import _page_body, _flat_page_values, _u32
 
 
+from .io.read_ahead import ChunkReader, ReadPlan
+from .io.source import FileSource
 from .numeric_column import NumericColumn, _check_numeric
 from .format.codes import Encoding, PageType
 
@@ -63,7 +62,7 @@ def _matches_numeric[dtype: DType](node: SchemaElement) -> Bool:
 @always_inline
 def _plain_value[
     dtype: DType
-](bytes: List[UInt8], offset: Int) raises -> Scalar[dtype]:
+](bytes: Span[UInt8, _], offset: Int) raises -> Scalar[dtype]:
     _check_numeric[dtype]()
     comptime width = NumericLayout[dtype].plain_bytes
     if offset < 0 or offset > len(bytes) or len(bytes) - offset < width:
@@ -78,7 +77,7 @@ def _plain_value[
             bits |= UInt64(bytes[offset + j]) << UInt64(j * 8)
         return bitcast[dtype](bits)
     else:
-        var bits = _u32(bytes[:], offset, len(bytes))
+        var bits = _u32(bytes, offset, len(bytes))
         comptime if NumericLayout[dtype].native_bytes == 4:
             return bitcast[dtype](bits)
         elif dtype.is_signed():
@@ -97,7 +96,7 @@ def _plain_value[
 def _decode_plain_values[
     dtype: DType, origin: MutOrigin
 ](
-    bytes: List[UInt8],
+    bytes: Span[UInt8, _],
     start: Int,
     destination: Pointer[Scalar[dtype], origin],
     count: Int,
@@ -202,7 +201,7 @@ def _gather_dictionary[
 def _decode_numeric_page_impl[
     dtype: DType, indexed: Bool, origin: MutOrigin
 ](
-    bytes: List[UInt8],
+    bytes: Span[UInt8, _],
     h: PageHeader,
     nullable: Bool,
     values: Span[Scalar[dtype], origin],
@@ -242,12 +241,12 @@ def _decode_numeric_page_impl[
                 present,
             )
             return 0
-    var ids = _HybridDecoder(bytes[:], 0, 0, 0, 0)
+    var ids = _HybridDecoder(bytes, 0, 0, 0, 0)
     if indexed:
         if data_start >= len(bytes):
             raise Error("Missing dictionary ID bit width")
         ids = _HybridDecoder(
-            bytes[:],
+            bytes,
             data_start + 1,
             len(bytes),
             Int(bytes[data_start]),
@@ -306,7 +305,7 @@ def _delta_value[dtype: DType](bits: UInt64) raises -> Scalar[dtype]:
 def _decode_delta_page[
     dtype: DType
 ](
-    bytes: List[UInt8],
+    bytes: Span[UInt8, _],
     h: PageHeader,
     nullable: Bool,
     mut values: NDArray[dtype],
@@ -346,7 +345,7 @@ def _decode_delta_page[
 def _decode_numeric_page[
     dtype: DType
 ](
-    bytes: List[UInt8],
+    bytes: Span[UInt8, _],
     h: PageHeader,
     nullable: Bool,
     mut values: NDArray[dtype],
@@ -387,7 +386,7 @@ def _decode_numeric_page[
 
 def _plain_dictionary[
     dtype: DType
-](bytes: List[UInt8], count: Int) raises -> List[Scalar[dtype]]:
+](bytes: Span[UInt8, _], count: Int) raises -> List[Scalar[dtype]]:
     """Validate byte length before allocation; return only initialized scalars.
     """
     _check_numeric[dtype]()
@@ -433,11 +432,8 @@ def load_numeric[
     if max_output_bytes < 0:
         raise Error("Negative output budget")
     page_limits.validate()
-    var file = open(path, "r")
-    var envelope = _read_footer_bytes_from_file(file, path, metadata_limits)
-    var footer_offset = envelope.offset
-    var metadata = parse_metadata(envelope^.take_bytes(), metadata_limits)
-    validate_file_ranges(metadata, footer_offset)
+    var source = FileSource(path)
+    var metadata = _read_metadata(source, path, metadata_limits)
     var selected = -1
     var column_index = -1
     var leaf_index = 0
@@ -453,9 +449,13 @@ def load_numeric[
         leaf_index += 1
     if selected == -1:
         raise Error("Top-level column not found: " + column_name)
-    var source = Mutex[FileHandle](file^)
-    return _load_numeric_from_file[dtype](
-        Pointer(to=source),
+    var plan = ReadPlan([_column_chunks(metadata, column_index)])
+    var reader = ChunkReader(source^.share(), Pointer(to=plan))
+    _ = reader.next_column()
+    var workspace = List[UInt8]()
+    return _load_numeric_column[dtype](
+        reader,
+        workspace,
         metadata,
         selected,
         column_index,
@@ -464,44 +464,18 @@ def load_numeric[
     )
 
 
-def _read_numeric_page[
+def _load_numeric_column[
     dtype: DType
 ](
-    source: MutPointer[Mutex[FileHandle], _],
-    mut cursor: _ColumnPages,
-    max_page_bytes: Int,
-) raises -> Optional[Tuple[PageHeader, List[UInt8]]]:
-    """Seek, validate the header and read its bounded body under one lock."""
-    var file = source[].lock()
-    var next = cursor.next(file[])
-    if not next:
-        return None
-    var header = next.value().header
-    match header.page_type:
-        case PageType.DICTIONARY_PAGE:
-            _check_dictionary_header[dtype](header, max_page_bytes)
-        case PageType.DATA_PAGE | PageType.DATA_PAGE_V2:
-            pass
-        case _:
-            raise Error("Unsupported numeric page type")
-    var bytes = file[].read_bytes(header.compressed_page_size)
-    if len(bytes) != header.compressed_page_size:
-        raise Error("Short data-page payload read")
-    return (header, bytes^)
-
-
-def _load_numeric_from_file[
-    dtype: DType
-](
-    source: MutPointer[Mutex[FileHandle], _],
+    mut reader: ChunkReader[_],
+    mut workspace: List[UInt8],
     metadata: FileMetadata,
     selected: Int,
     column_index: Int,
     max_output_bytes: Int,
     page_limits: PageLimits,
 ) raises -> NumericColumn[dtype]:
-    """Decode one selected leaf using already validated metadata and open file.
-    """
+    """Decode the column that reader has moved to, using validated metadata."""
     ref node = metadata.schema[selected]
     if not _matches_numeric[dtype](node) or node.max_repetition_level != 0:
         raise Error(
@@ -523,25 +497,38 @@ def _load_numeric_from_file[
     for group in metadata.row_groups:
         validate_codec(group.columns[column_index].codec)
     var values = empty[dtype]([rows])
-    var validity = List[UInt8]()
-    validity.reserve(bitmap_bytes)
-    for _ in range(bitmap_bytes):
-        validity.append(0)
+    var validity = List[UInt8](length=bitmap_bytes, fill=0)
     var output = 0
     var null_count = 0
     for group in metadata.row_groups:
         var dictionary = List[Scalar[dtype]]()
         var has_dictionary = False
         ref col = group.columns[column_index]
+        reader.next_chunk()
         var cursor = _ColumnPages(col, group.num_rows, 0, page_limits)
         while True:
-            var next = _read_numeric_page[dtype](
-                source, cursor, page_limits.max_page_bytes
-            )
+            var next = cursor.next(reader)
             if not next:
                 break
-            var (header, bytes) = next.take()
-            bytes = _page_body(bytes^, header, col.codec)
+            var page = next.value()
+            var header = page.header
+            match header.page_type:
+                case PageType.DICTIONARY_PAGE:
+                    _check_dictionary_header[dtype](
+                        header, page_limits.max_page_bytes
+                    )
+                case PageType.DATA_PAGE | PageType.DATA_PAGE_V2:
+                    pass
+                case _:
+                    raise Error("Unsupported numeric page type")
+            var bytes = _page_body(
+                reader.take(
+                    Int(page.payload_offset), header.compressed_page_size
+                ),
+                header,
+                col.codec,
+                workspace,
+            )
             if header.page_type == PageType.DICTIONARY_PAGE:
                 dictionary = _plain_dictionary[dtype](bytes, header.num_values)
                 has_dictionary = True

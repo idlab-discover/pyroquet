@@ -4,23 +4,28 @@ All schema/chunk structure and local byte ranges are validated, including those
 of unselected fields. Only selected columns have their pages and values decoded;
 unselected unsupported types, encodings and codecs do not prevent projection.
 """
-from std.experimental.sync import Mutex
-from std.atomic import Atomic
-from std.io.file import FileHandle
 from max.algorithm import parallelize
 from compact_protocol import CompactLimits
+from io_uring import SharedFile
 from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
-from .format.footer import _read_footer_bytes_from_file
-from .format.metadata import FileMetadata, parse_metadata, validate_file_ranges
-from .format.pages import PageLimits
-from .numojo_io import _matches_numeric, _load_numeric_from_file
+from .format.metadata import FileMetadata, _read_metadata
+from .format.pages import PageLimits, _column_chunks
+from .io.read_ahead import (
+    DIRECT_WINDOWS,
+    WINDOWS,
+    ChunkReader,
+    ReadPlan,
+)
+from .io.source import FileSource
+from .numojo_io import _matches_numeric, _load_numeric_column
 from .schema import Schema, SchemaNode
 from .table import Table, Column
-from .binary_io import _binary_kind, _binary_overhead, _load_binary_from_file
+from .binary_io import _binary_kind, _binary_overhead, _load_binary_column
 
 
 def _numeric_column(
-    source: MutPointer[Mutex[FileHandle], _],
+    mut reader: ChunkReader[_],
+    mut workspace: List[UInt8],
     metadata: FileMetadata,
     index: Int,
     leaf: Int,
@@ -31,15 +36,16 @@ def _numeric_column(
         comptime dtype = NUMERIC_DTYPES[t]
         if _matches_numeric[dtype](metadata.schema[index]):
             return Column(
-                _load_numeric_from_file[dtype](
-                    source, metadata, index, leaf, budget, limits
+                _load_numeric_column[dtype](
+                    reader, workspace, metadata, index, leaf, budget, limits
                 )
             )
     raise Error("Expected a numeric column")
 
 
 def _load_group(
-    source: MutPointer[Mutex[FileHandle], _],
+    file: SharedFile,
+    windows: Int,
     metadata: FileMetadata,
     indices: ImmSpan[Int, _],
     leaves: ImmSpan[Int, _],
@@ -48,55 +54,72 @@ def _load_group(
     workers: Int,
     mut columns: List[Column],
 ) raises:
-    """Load one consecutive projection of fixed-size numeric leaves."""
-    var count = len(indices)
-    if workers == 1 or count == 1:
-        for i in range(count):
-            columns.append(
-                _numeric_column(
-                    source, metadata, indices[i], leaves[i], budget, limits
-                )
-            )
-        return
+    """Load one consecutive projection of fixed-size numeric leaves.
 
+    Every worker reads ahead for itself, through its own queue, and claims a
+    column when it has nothing left to request.
+    """
+    var count = len(indices)
+    var readers = min(workers, count)
+    # The decoder's work grows with what it unpacks more than with what is read.
+    var costs = List[Int]()
+    for leaf in leaves:
+        var bytes = Int64(0)
+        for group in metadata.row_groups:
+            bytes += group.columns[leaf].total_uncompressed_size
+        costs.append(Int(bytes))
+    var plan = ReadPlan(
+        [_column_chunks(metadata, leaf) for leaf in leaves], costs
+    )
     var results = List[Optional[Column]](capacity=count)
     var errors = List[Optional[Error]](capacity=count)
     for _ in range(count):
         results.append(None)
         errors.append(None)
+    var failures = List[Optional[Error]](capacity=readers)
+    for _ in range(readers):
+        failures.append(None)
+    var claimed = Pointer(to=plan)
     var dst = results.unsafe_ptr()
     var failed = errors.unsafe_ptr()
+    var stopped = failures.unsafe_ptr()
 
-    # SAFETY: parallelize assigns each slot once and joins before either
-    # list is read, resized or destroyed. The file stays open and access
-    # to its seek position is serialized for each page. Catch all errors
-    # here since the MAX worker boundary cannot propagate exceptions.
-    def decode(i: Int) {imm}:
+    # SAFETY: the plan gives each column to one worker, and each worker has
+    # its own slot in failures. All of them join before any list is read,
+    # resized or destroyed. Catch all errors here since the MAX worker
+    # boundary cannot propagate exceptions.
+    def work(worker: Int) {imm}:
         try:
-            dst.unsafe_offset(i)[] = _numeric_column(
-                source, metadata, indices[i], leaves[i], budget, limits
-            )
+            var reader = ChunkReader(file, claimed, windows=windows)
+            var workspace = List[UInt8]()
+            while case .some(var i) = reader.next_column():
+                try:
+                    dst.unsafe_offset(i)[] = _numeric_column(
+                        reader,
+                        workspace,
+                        metadata,
+                        indices[i],
+                        leaves[i],
+                        budget,
+                        limits,
+                    )
+                except error:
+                    failed.unsafe_offset(i)[] = error^
         except error:
-            failed.unsafe_offset(i)[] = error^
+            stopped.unsafe_offset(worker)[] = error^
 
-    if count <= workers:
-        parallelize(decode, count, count)
+    if readers == 1:
+        work(0)
     else:
-        var next = Int64(workers)
-        var ptr = Pointer(to=next)
-
-        def consume(worker: Int) {imm}:
-            var i = worker
-            while i < count:
-                decode(i)
-                # The counter assigns unique slots. The join publishes writes.
-                i = Int(Atomic[Int64].fetch_add[ordering=.relaxed](ptr, 1))
-
-        parallelize(consume, workers, workers)
+        parallelize(work, readers, readers)
     # Preserve projection order, including which malformed column wins.
     for i in range(count):
         if errors[i]:
             raise errors[i].take()
+    for worker in range(readers):
+        if failures[worker]:
+            raise failures[worker].take()
+    for i in range(count):
         columns.append(results[i].take())
 
 
@@ -108,6 +131,7 @@ def load_table(
     metadata_limits: CompactLimits = CompactLimits(),
     *,
     workers: Int = 1,
+    direct: Bool = False,
 ) raises -> Table:
     """Load all fields, or literal names in the requested order.
 
@@ -115,19 +139,23 @@ def load_table(
     file row count. The aggregate output budget covers selected values and packed
     validity, separately from bounded footer/page workspaces. Consecutive
     numeric columns may decode concurrently, up to workers (default 1).
-    Budget for one page and codec workspace per active worker. Variable
-    arenas are charged serially. All workers join before returning or raising.
+    Variable arenas are charged serially. All workers join before returning or
+    raising.
+
+    Read-ahead holds at most 512 KiB per worker, however large the chunks are.
+    Besides that, budget for one stored and one decoded page per worker.
+
+    Set direct to bypass the page cache with O_DIRECT, for a large file that
+    isn't cached and won't be read again soon. Read-ahead then holds 1 MiB per
+    worker. This raises if the filesystem doesn't support it.
     """
     if workers < 1:
         raise Error("Expected a positive worker count")
     if max_output_bytes < 0:
         raise Error("Negative output budget")
     page_limits.validate()
-    var file = open(path, "r")
-    var envelope = _read_footer_bytes_from_file(file, path, metadata_limits)
-    var footer_offset = envelope.offset
-    var metadata = parse_metadata(envelope^.take_bytes(), metadata_limits)
-    validate_file_ranges(metadata, footer_offset)
+    var source = FileSource(path)
+    var metadata = _read_metadata(source, path, metadata_limits)
     var names = List[String]()
     if projection:
         names = projection.take()
@@ -205,19 +233,46 @@ def load_table(
             matched = True
         if not matched:
             raise Error("Selected field is not a supported flat column")
-    var source = Mutex[FileHandle](file^)
+    var file = source^.share(direct=direct)
+    var windows = DIRECT_WINDOWS if direct else WINDOWS
     var columns = List[Column](capacity=len(indices))
     var i = 0
     while i < len(indices):
-        var index = indices[i]
-        var kind = _binary_kind(metadata.schema[index])
-        if kind >= 0:
+        var binary = _binary_kind(metadata.schema[indices[i]]) >= 0
+        var end = i + 1
+        while (
+            end < len(indices)
+            and (_binary_kind(metadata.schema[indices[end]]) >= 0) == binary
+        ):
+            end += 1
+        if not binary:
+            _load_group(
+                file,
+                windows,
+                metadata,
+                Span(indices)[i:end],
+                Span(leaves)[i:end],
+                max_output_bytes,
+                page_limits,
+                workers,
+                columns,
+            )
+            i = end
+            continue
+        var plan = ReadPlan(
+            [_column_chunks(metadata, leaf) for leaf in leaves[i:end]]
+        )
+        var reader = ChunkReader(file, Pointer(to=plan), windows=windows)
+        var workspace = List[UInt8]()
+        while reader.next_column():
+            var index = indices[i]
+            var kind = _binary_kind(metadata.schema[index])
             var overhead = _binary_overhead(
                 Int(metadata.num_rows), kind, max_output_bytes
             )
-            var locked = source.lock()
-            var column = _load_binary_from_file(
-                locked[],
+            var column = _load_binary_column(
+                reader,
+                workspace,
                 metadata,
                 index,
                 leaves[i],
@@ -231,22 +286,4 @@ def load_table(
                 budget -= column._binary_storage().byte_size()
             columns.append(column^)
             i += 1
-            continue
-        var end = i + 1
-        while (
-            end < len(indices)
-            and _binary_kind(metadata.schema[indices[end]]) < 0
-        ):
-            end += 1
-        _load_group(
-            Pointer(to=source),
-            metadata,
-            Span(indices)[i:end],
-            Span(leaves)[i:end],
-            max_output_bytes,
-            page_limits,
-            workers,
-            columns,
-        )
-        i = end
     return Table(Schema(nodes^), columns^, Int(metadata.num_rows))

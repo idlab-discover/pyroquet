@@ -144,9 +144,8 @@ struct _DeltaDecoder[physical_bits: Int, origin: ImmOrigin](Movable):
 
 
 def _delta_decoder[
-    bits: Int
-](data: List[UInt8], start: Int, end: Int, count: Int) raises -> _DeltaDecoder[
-    bits, origin_of(data[0])
-]:
-    # List slicing tracks element invalidation, including for an empty slice.
-    return _DeltaDecoder[bits, origin_of(data[0])](data[:], start, end, count)
+    origin: ImmOrigin, //, bits: Int
+](
+    data: ImmSpan[UInt8, origin], start: Int, end: Int, count: Int
+) raises -> _DeltaDecoder[bits, origin]:
+    return _DeltaDecoder[bits, origin](data, start, end, count)

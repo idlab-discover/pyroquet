@@ -38,7 +38,7 @@ def _set_valid_run(mut bitmap: List[UInt8], first: Int, count: Int):
 
 
 def _definition_levels(
-    bytes: List[UInt8],
+    bytes: Span[UInt8, _],
     start: Int,
     end: Int,
     count: Int,
@@ -119,7 +119,7 @@ def _definition_levels(
 
 
 def _flat_page_values(
-    data: List[UInt8],
+    data: Span[UInt8, _],
     h: PageHeader,
     nullable: Bool,
     mut validity: List[UInt8],
@@ -141,7 +141,7 @@ def _flat_page_values(
                 if h.definition_level_encoding != Encoding.RLE:
                     raise Error("Only hybrid definition levels are supported")
                 start = 4
-                var length = Int(_u32(data[:], 0, len(data)))
+                var length = Int(_u32(data, 0, len(data)))
                 if length > len(data) - start:
                     raise Error("Definition levels exceed page")
                 end = start + length
@@ -166,10 +166,19 @@ def _flat_page_values(
     return end, present
 
 
-def _page_body(
-    var bytes: List[UInt8], h: PageHeader, codec: Int
-) raises -> List[UInt8]:
-    """Decode one bounded body, preserving V2's uncompressed level prefix."""
+def _page_body[
+    origin: ImmOrigin, //
+](
+    bytes: ImmSpan[UInt8, origin],
+    h: PageHeader,
+    codec: Int,
+    mut workspace: List[UInt8],
+) raises -> ImmSpan[UInt8, origin_of(origin, workspace[0])]:
+    """Decode one bounded body, preserving V2's uncompressed level prefix.
+
+    Return the stored bytes themselves if they aren't compressed, and
+    otherwise workspace, whose previous contents are replaced.
+    """
     validate_codec(codec)
     if len(bytes) != h.compressed_page_size:
         raise Error("Page body length disagrees with header")
@@ -178,30 +187,32 @@ def _page_body(
     ):
         if len(bytes) != h.uncompressed_page_size:
             raise Error("Uncompressed page body sizes disagree")
-        return bytes^
-    if (
-        h.page_type == PageType.DATA_PAGE
-        or h.page_type == PageType.DICTIONARY_PAGE
-    ):
-        return decompress(codec, bytes, h.uncompressed_page_size)
-    if h.page_type != PageType.DATA_PAGE_V2:
-        raise Error("Expected a data page")
-    if (
-        h.repetition_levels_byte_length < 0
-        or h.definition_levels_byte_length < 0
-    ):
-        raise Error("Negative V2 level length")
-    var levels = (
-        h.repetition_levels_byte_length + h.definition_levels_byte_length
+        return bytes
+    var levels = 0
+    match h.page_type:
+        case PageType.DATA_PAGE | PageType.DICTIONARY_PAGE:
+            pass
+        case PageType.DATA_PAGE_V2:
+            if (
+                h.repetition_levels_byte_length < 0
+                or h.definition_levels_byte_length < 0
+            ):
+                raise Error("Negative V2 level length")
+            levels = (
+                h.repetition_levels_byte_length
+                + h.definition_levels_byte_length
+            )
+            if (
+                levels < 0
+                or levels > len(bytes)
+                or levels > h.uncompressed_page_size
+            ):
+                raise Error("V2 levels exceed page body")
+        case _:
+            raise Error("Expected a data page")
+    workspace.clear()
+    workspace.extend(bytes[:levels])
+    decompress(
+        codec, bytes[levels:], h.uncompressed_page_size - levels, workspace
     )
-    if levels < 0 or levels > len(bytes) or levels > h.uncompressed_page_size:
-        raise Error("V2 levels exceed page body")
-    var values = decompress(
-        codec, bytes, h.uncompressed_page_size - levels, levels
-    )
-    if levels == 0:
-        return values^
-    var body = List[UInt8](capacity=h.uncompressed_page_size)
-    body.extend(Span(bytes)[:levels])
-    body.extend(Span(values))
-    return body^
+    return ImmSpan(workspace[:])

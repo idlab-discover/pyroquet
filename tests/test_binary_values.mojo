@@ -52,7 +52,7 @@ def test_binary_malformed() raises:
     with assert_raises():
         _ = decode_plain_binary([0], 0)
     with assert_raises():
-        _ = decode_plain_binary([], -1)
+        _ = decode_plain_binary(List[UInt8](), -1)
 
 
 def test_boolean_plain_and_null_compaction() raises:
@@ -92,7 +92,7 @@ def test_boolean_rle_prefix_and_packing() raises:
     with assert_raises():
         _ = decode_boolean_values([1, 0, 0, 0, 18], 9, encoding=3)
     with assert_raises():
-        _ = decode_boolean_values([], 0, encoding=8)
+        _ = decode_boolean_values(List[UInt8](), 0, encoding=8)
 
 
 def test_boolean_values_after_levels() raises:
@@ -119,7 +119,9 @@ def test_boolean_values_after_levels() raises:
 
 
 def test_boolean_long_run_and_empty_rle() raises:
-    var column = decode_boolean_values([4, 0, 0, 0, 130, 128, 1, 1], 8193, encoding=3)
+    var column = decode_boolean_values(
+        [4, 0, 0, 0, 130, 128, 1, 1], 8193, encoding=3
+    )
     for i in range(8193):
         assert_equal(column.value(i).value(), True)
     var empty = decode_boolean_values([0, 0, 0, 0], 0, encoding=3)

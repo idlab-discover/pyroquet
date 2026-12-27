@@ -21,10 +21,18 @@ def _same(actual: List[UInt8], expected: List[UInt8]) raises:
         raise Error("Decoded page bytes differ")
 
 
+def _body(
+    var data: List[UInt8], h: PageHeader, codec: Int
+) raises -> List[UInt8]:
+    """Decode a body with a workspace that still holds another page."""
+    var workspace: List[UInt8] = [90, 91, 92]
+    return List(_page_body(data[:], h, codec, workspace))
+
+
 def _reject(var data: List[UInt8], h: PageHeader, codec: Int = 1) raises:
     var rejected = False
     try:
-        _ = _page_body(data^, h, codec)
+        _ = _body(data^, h, codec)
     except:
         rejected = True
     if not rejected:
@@ -38,25 +46,25 @@ def test_raw_v1_and_dictionary_complete_bodies() raises:
     for kind in [0, 2]:
         var raw: List[UInt8] = [10, 36]
         raw.extend(wanted.copy())
-        _same(_page_body(raw^, _header(kind, 12, 10), 1), wanted)
-        _same(_page_body([0], _header(kind, 1, 0), 1), List[UInt8]())
+        _same(_body(raw^, _header(kind, 12, 10), 1), wanted)
+        _same(_body([0], _header(kind, 1, 0), 1), List[UInt8]())
         _reject(List[UInt8](), _header(kind, 0, 0))
 
 
 def test_v2_preserves_levels_and_bypasses_uncompressed_values() raises:
     var wanted: List[UInt8] = [3, 5, 42, 0, 0, 0]
     _same(
-        _page_body([3, 5, 4, 12, 42, 0, 0, 0], _header(3, 8, 6, 2), 1),
+        _body([3, 5, 4, 12, 42, 0, 0, 0], _header(3, 8, 6, 2), 1),
         wanted,
     )
     var h = _header(3, 6, 6, 2)
     h.is_compressed = False
     # Raw values are deliberately not a valid Snappy block.
-    _same(_page_body(wanted.copy(), h, 1), wanted)
+    _same(_body(wanted.copy(), h, 1), wanted)
     h.is_compressed = True
     _reject(wanted.copy(), h)
-    _same(_page_body([6, 0, 0], _header(3, 3, 2, 2), 1), [6, 0])
-    _same(_page_body([0], _header(3, 1, 0), 1), List[UInt8]())
+    _same(_body([6, 0, 0], _header(3, 3, 2, 2), 1), [6, 0])
+    _same(_body([0], _header(3, 1, 0), 1), List[UInt8]())
     _reject([6, 0], _header(3, 2, 2, 2))
     _reject([6, 0, 1], _header(3, 3, 2, 2))
 
@@ -158,9 +166,7 @@ def test_copy_forms_all_small_offsets_and_lengths() raises:
                 for i in range(count):
                     wanted.append(UInt8(i % offset))
                 _same(
-                    _page_body(
-                        raw.copy(), _header(0, len(raw), len(wanted)), 1
-                    ),
+                    _body(raw.copy(), _header(0, len(raw), len(wanted)), 1),
                     wanted,
                 )
                 var suffix: List[UInt8] = [3, 5]
@@ -168,7 +174,7 @@ def test_copy_forms_all_small_offsets_and_lengths() raises:
                 var with_levels: List[UInt8] = [3, 5]
                 with_levels.extend(wanted^)
                 _same(
-                    _page_body(
+                    _body(
                         suffix.copy(),
                         _header(3, len(suffix), len(with_levels), 2),
                         1,

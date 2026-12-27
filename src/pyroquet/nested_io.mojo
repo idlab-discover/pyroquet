@@ -3,18 +3,18 @@
 LogicalTypes.md Lists/Backward-compatibility rules control legacy interpretation.
 Two passes establish exact storage cardinalities before typed materialization.
 """
-from std.io.file import FileHandle
 from compact_protocol import CompactLimits
 from numojo.routines.creation import empty
 from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
-from .format.footer import _read_footer_bytes_from_file
-from .format.metadata import (
-    FileMetadata,
-    SchemaElement,
-    parse_metadata,
-    validate_file_ranges,
+from .format.metadata import FileMetadata, SchemaElement, _read_metadata
+from .format.pages import (
+    PageLimits,
+    PageHeader,
+    _ColumnPages,
+    _column_chunks,
 )
-from .format.pages import PageLimits, PageHeader, _ColumnPages
+from .io.read_ahead import ChunkReader, ReadPlan
+from .io.source import FileSource
 from .format.nested_levels import _NestedLevels
 from .format.flat_pages import _page_body
 from .format.hybrid import _HybridDecoder
@@ -341,8 +341,33 @@ def _ancestors(plan: _ReadPlan, leaf: Int) -> List[Int]:
     return ancestors^
 
 
+def _level_size(h: PageHeader) -> Int:
+    """Return how much of a stored body the first pass needs."""
+    if h.page_type != PageType.DATA_PAGE_V2:
+        return h.compressed_page_size
+    # The parsed header bounds this uncompressed prefix. The materialization
+    # pass will read and check the value stream.
+    return h.repetition_levels_byte_length + h.definition_levels_byte_length
+
+
+def _level_bytes[
+    origin: ImmOrigin,
+    //,
+](
+    bytes: ImmSpan[UInt8, origin],
+    h: PageHeader,
+    codec: Int,
+    mut workspace: List[UInt8],
+) raises -> ImmSpan[UInt8, origin_of(origin, workspace[0])]:
+    """Decode the start of a page, at least up to the end of its levels."""
+    if h.page_type == PageType.DATA_PAGE_V2:
+        return bytes
+    return _page_body(bytes, h, codec, workspace)
+
+
 def _scan_leaf(
-    mut file: FileHandle,
+    mut reader: ChunkReader[_],
+    mut workspace: List[UInt8],
     metadata: FileMetadata,
     plan: _ReadPlan,
     leaf: Int,
@@ -360,35 +385,28 @@ def _scan_leaf(
     for group in metadata.row_groups:
         ref col = group.columns[plan.columns[leaf]]
         validate_codec(col.codec)
+        reader.next_chunk()
         var cursor = _ColumnPages(
             col, group.num_rows, node.max_repetition_level, limits
         )
         var group_rows = 0
         var previous_v2 = False
         while True:
-            var next = cursor.next(file)
+            var next = cursor.next(reader)
             if not next:
                 break
-            var h = next.value().header
+            var page = next.value()
+            var h = page.header
             if h.page_type == PageType.DICTIONARY_PAGE:
                 continue
-            var data: List[UInt8]
-            if h.page_type == PageType.DATA_PAGE_V2:
-                # The parsed header bounds this uncompressed prefix. The
-                # materialization pass will read and check the value stream.
-                var size = (
-                    h.repetition_levels_byte_length
-                    + h.definition_levels_byte_length
-                )
-                data = file.read_bytes(size)
-                if len(data) != size:
-                    raise Error("Short V2 level prefix read")
-            else:
-                data = _page_body(
-                    file.read_bytes(h.compressed_page_size), h, col.codec
-                )
+            var data = _level_bytes(
+                reader.take(Int(page.payload_offset), _level_size(h)),
+                h,
+                col.codec,
+                workspace,
+            )
             var levels = _NestedLevels(
-                data[:], h, node.max_repetition_level, node.max_definition_level
+                data, h, node.max_repetition_level, node.max_definition_level
             )
             for event in range(h.num_values):
                 var pair = levels.next()
@@ -454,10 +472,10 @@ def _scan_leaf(
 
 
 def _page_counts(
-    data: List[UInt8], h: PageHeader, node: SchemaElement
+    data: Span[UInt8, _], h: PageHeader, node: SchemaElement
 ) raises -> Tuple[Int, Int]:
     var levels = _NestedLevels(
-        data[:], h, node.max_repetition_level, node.max_definition_level
+        data, h, node.max_repetition_level, node.max_definition_level
     )
     for _ in range(h.num_values):
         _ = levels.next()
@@ -468,7 +486,8 @@ def _page_counts(
 def _read_numeric[
     dtype: DType
 ](
-    mut file: FileHandle,
+    mut reader: ChunkReader[_],
+    mut workspace: List[UInt8],
     metadata: FileMetadata,
     plan: _ReadPlan,
     leaf: Int,
@@ -483,20 +502,26 @@ def _read_numeric[
     var repeated = plan.repeated_def[leaf]
     for group in metadata.row_groups:
         ref col = group.columns[plan.columns[leaf]]
+        reader.next_chunk()
         var cursor = _ColumnPages(
             col, group.num_rows, node.max_repetition_level, limits
         )
         var dictionary = List[Scalar[dtype]]()
         var has_dictionary = False
         while True:
-            var next = cursor.next(file)
+            var next = cursor.next(reader)
             if not next:
                 break
-            var h = next.value().header
+            var page = next.value()
+            var h = page.header
             if h.page_type == PageType.DICTIONARY_PAGE:
                 _check_dictionary_header[dtype](h, limits.max_page_bytes)
-            var data = file.read_bytes(h.compressed_page_size)
-            data = _page_body(data^, h, col.codec)
+            var data = _page_body(
+                reader.take(Int(page.payload_offset), h.compressed_page_size),
+                h,
+                col.codec,
+                workspace,
+            )
             if h.page_type == PageType.DICTIONARY_PAGE:
                 dictionary = _plain_dictionary[dtype](data, h.num_values)
                 has_dictionary = True
@@ -505,13 +530,13 @@ def _read_numeric[
             var pos = framing[0]
             var present = framing[1]
             var levels = _NestedLevels(
-                data[:], h, node.max_repetition_level, node.max_definition_level
+                data, h, node.max_repetition_level, node.max_definition_level
             )
             var indexed = (
                 h.encoding == Encoding.PLAIN_DICTIONARY
                 or h.encoding == Encoding.RLE_DICTIONARY
             )
-            var ids = _HybridDecoder(data[:], 0, 0, 0, 0)
+            var ids = _HybridDecoder(data, 0, 0, 0, 0)
             comptime delta_bits = 64 if NumericLayout[
                 dtype
             ].native_bytes == 8 else 32
@@ -525,7 +550,7 @@ def _read_numeric[
                             "Nested numeric dictionary/ID width missing"
                         )
                     ids = _HybridDecoder(
-                        data[:], pos + 1, len(data), Int(data[pos]), present
+                        data, pos + 1, len(data), Int(data[pos]), present
                     )
                 case Encoding.DELTA_BINARY_PACKED:
                     comptime if not dtype.is_integral():
@@ -585,7 +610,8 @@ def _read_numeric[
 
 
 def _read_binary(
-    mut file: FileHandle,
+    mut reader: ChunkReader[_],
+    mut workspace: List[UInt8],
     metadata: FileMetadata,
     plan: _ReadPlan,
     leaf: Int,
@@ -612,18 +638,24 @@ def _read_binary(
     var output = 0
     for group in metadata.row_groups:
         ref col = group.columns[plan.columns[leaf]]
+        reader.next_chunk()
         var cursor = _ColumnPages(
             col, group.num_rows, node.max_repetition_level, limits
         )
         var dictionary = BinaryColumn([0], [])
         var has_dictionary = False
         while True:
-            var next = cursor.next(file)
+            var next = cursor.next(reader)
             if not next:
                 break
-            var h = next.value().header
-            var data = file.read_bytes(h.compressed_page_size)
-            data = _page_body(data^, h, col.codec)
+            var page = next.value()
+            var h = page.header
+            var data = _page_body(
+                reader.take(Int(page.payload_offset), h.compressed_page_size),
+                h,
+                col.codec,
+                workspace,
+            )
             if h.page_type == PageType.DICTIONARY_PAGE:
                 if (
                     kind == SchemaNode.BOOLEAN
@@ -650,13 +682,13 @@ def _read_binary(
             var framing = _page_counts(data, h, node)
             var present = framing[1]
             var start = framing[0]
-            var payload = Span(data)[start:]
+            var payload = data[start:]
             var levels = _NestedLevels(
-                data[:], h, node.max_repetition_level, node.max_definition_level
+                data, h, node.max_repetition_level, node.max_definition_level
             )
             var plain = _PlainBinaryValues(payload, width)
             var booleans = BooleanColumn(0, [])
-            var ids = _HybridDecoder(data[:], 0, 0, 0, 0)
+            var ids = _HybridDecoder(data, 0, 0, 0, 0)
             var indexed = (
                 h.encoding == Encoding.PLAIN_DICTIONARY
                 or h.encoding == Encoding.RLE_DICTIONARY
@@ -669,7 +701,7 @@ def _read_binary(
                 if not has_dictionary or len(payload) == 0:
                     raise Error("Nested binary dictionary/ID width missing")
                 ids = _HybridDecoder(
-                    data[:], start + 1, len(data), Int(payload[0]), present
+                    data, start + 1, len(data), Int(payload[0]), present
                 )
             elif h.encoding == Encoding.PLAIN:
                 if present >= limits.max_page_bytes // 8:
@@ -746,11 +778,8 @@ def load_nested_table(
     if max_output_bytes < 0:
         raise Error("Negative nested output budget")
     page_limits.validate()
-    var file = open(path, "r")
-    var envelope = _read_footer_bytes_from_file(file, path, metadata_limits)
-    var footer_offset = envelope.offset
-    var metadata = parse_metadata(envelope^.take_bytes(), metadata_limits)
-    validate_file_ranges(metadata, footer_offset)
+    var source = FileSource(path)
+    var metadata = _read_metadata(source, path, metadata_limits)
     var plan = _ReadPlan(metadata, projection^)
     var rows = Int(metadata.num_rows)
     var budget = max_output_bytes
@@ -768,10 +797,23 @@ def load_nested_table(
                 _charge(budget, (rows + 1) * 8)
                 state.offsets.resize(rows + 1, 0)
         states.append(state^)
+    var file = source^.share()
+    var workspace = List[UInt8]()
+    var scan = ReadPlan(
+        [_column_chunks(metadata, column) for column in plan.columns]
+    )
+    var levels = ChunkReader(file, Pointer(to=scan))
     var counts = List[Int]()
-    for i in range(len(plan.leaves)):
+    while case .some(var i) = levels.next_column():
         var count = _scan_leaf(
-            file, metadata, plan, i, states, budget, page_limits
+            levels,
+            workspace,
+            metadata,
+            plan,
+            i,
+            states,
+            budget,
+            page_limits,
         )
         _charge(
             budget,
@@ -780,8 +822,12 @@ def load_nested_table(
             ),
         )
         counts.append(count)
+    var chunks = ReadPlan(
+        [_column_chunks(metadata, column) for column in plan.columns]
+    )
+    var reader = ChunkReader(file, Pointer(to=chunks))
     var columns = List[Column]()
-    for i in range(len(plan.leaves)):
+    while case .some(var i) = reader.next_column():
         var kind = plan.nodes[plan.leaf_nodes[i]].kind()
         if (
             kind == SchemaNode.BOOLEAN
@@ -791,7 +837,14 @@ def load_nested_table(
             or kind == SchemaNode.ENUM
         ):
             var column = _read_binary(
-                file, metadata, plan, i, counts[i], budget, page_limits
+                reader,
+                workspace,
+                metadata,
+                plan,
+                i,
+                counts[i],
+                budget,
+                page_limits,
             )
             if kind == SchemaNode.STRING:
                 _charge(budget, column.string().binary().byte_size())
@@ -805,7 +858,13 @@ def load_nested_table(
                 if kind == SchemaNode.numeric_kind[NUMERIC_DTYPES[t]]():
                     columns.append(
                         _read_numeric[NUMERIC_DTYPES[t]](
-                            file, metadata, plan, i, counts[i], page_limits
+                            reader,
+                            workspace,
+                            metadata,
+                            plan,
+                            i,
+                            counts[i],
+                            page_limits,
                         )
                     )
     var reversed_structures = List[NestedStructure]()

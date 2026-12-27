@@ -10,36 +10,27 @@ def _library() raises -> OwnedDLHandle:
     return open_codec("libzstd.so.1")
 
 
-def decode_zstd(
-    data: List[UInt8], expected: Int, start: Int = 0
-) raises -> List[UInt8]:
-    """Decode complete concatenated frames to exactly the declared size.
+def decode_zstd(data: Span[UInt8, _], output: MutSpan[UInt8, _]) raises:
+    """Decode complete concatenated frames, which must fill output exactly.
 
     The simple C API owns and frees its context, including on failure. Its
     destination capacity bounds output independently of untrusted frame sizes.
     The caller checks its page budget before entering this codec seam.
     """
-    if (
-        expected < 0
-        or expected > 2147483647
-        or start < 0
-        or start >= len(data)
-        or len(data) - start > 2147483647
-    ):
+    var expected = len(output)
+    if expected > 2147483647 or len(data) == 0 or len(data) > 2147483647:
         raise Error("Invalid ZSTD section bounds")
     var library = _library()
     var decode = library.get_function[c_ulong]("ZSTD_decompress")
     var is_error = library.get_function[c_uint]("ZSTD_isError")
-    var output = List[UInt8](length=expected, fill=0)
     var size = decode(
         output.unsafe_ptr(),
         c_ulong(expected),
-        data.unsafe_ptr().unsafe_offset(start),
-        c_ulong(len(data) - start),
+        data.unsafe_ptr(),
+        c_ulong(len(data)),
     )
     if is_error(size) != 0 or size != c_ulong(expected):
         raise Error("Invalid, truncated or incorrectly sized ZSTD stream")
-    return output^
 
 
 def encode_zstd(

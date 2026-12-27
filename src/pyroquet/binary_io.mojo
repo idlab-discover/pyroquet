@@ -1,7 +1,7 @@
 """Flat Boolean, raw binary and validated UTF-8 string materialization."""
 
-from std.io.file import FileHandle
 from .format.metadata import FileMetadata, SchemaElement
+from .io.read_ahead import ChunkReader
 from .format.pages import PageLimits, PageHeader, _ColumnPages
 from .format.hybrid import _HybridDecoder
 from .format.binary_values import decode_plain_binary, _PlainBinaryValues
@@ -43,14 +43,16 @@ def _binary_leaf_kind(node: SchemaElement) -> Int:
     return -1
 
 
-def _load_binary_from_file(
-    mut file: FileHandle,
+def _load_binary_column(
+    mut reader: ChunkReader[_],
+    mut workspace: List[UInt8],
     metadata: FileMetadata,
     selected: Int,
     column_index: Int,
     max_output_bytes: Int,
     page_limits: PageLimits,
 ) raises -> Column:
+    """Decode the column that reader has moved to, using validated metadata."""
     ref node = metadata.schema[selected]
     var kind = _binary_kind(node)
     if kind < 0 or max_output_bytes < 0:
@@ -74,15 +76,20 @@ def _load_binary_from_file(
         var dictionary = BinaryColumn([0], [])
         var has_dictionary = False
         ref col = group.columns[column_index]
+        reader.next_chunk()
         var cursor = _ColumnPages(col, group.num_rows, 0, page_limits)
         while True:
-            var next = cursor.next(file)
+            var next = cursor.next(reader)
             if not next:
                 break
             var page = next.value()
             var h = page.header
-            var data = file.read_bytes(h.compressed_page_size)
-            data = _page_body(data^, h, col.codec)
+            var data = _page_body(
+                reader.take(Int(page.payload_offset), h.compressed_page_size),
+                h,
+                col.codec,
+                workspace,
+            )
             if h.page_type == PageType.DICTIONARY_PAGE:
                 if kind == SchemaNode.BOOLEAN or (
                     h.encoding != Encoding.PLAIN
@@ -116,7 +123,7 @@ def _load_binary_from_file(
                 for i in range(h.num_values):
                     var row = output + i
                     validity[row // 8] |= UInt8(1) << UInt8(row % 8)
-            var payload = Span(data)[start:]
+            var payload = data[start:]
             if kind == SchemaNode.BOOLEAN:
                 var decoded = _decode_boolean_at(
                     data, start, present, h.encoding
@@ -134,7 +141,7 @@ def _load_binary_from_file(
                     or h.encoding == Encoding.RLE_DICTIONARY
                 )
                 var plain = _PlainBinaryValues(payload, width)
-                var ids = _HybridDecoder(data[:], 0, 0, 0, 0)
+                var ids = _HybridDecoder(data, 0, 0, 0, 0)
                 match h.encoding:
                     case Encoding.PLAIN_DICTIONARY | Encoding.RLE_DICTIONARY:
                         if not has_dictionary or len(payload) == 0:
@@ -142,7 +149,7 @@ def _load_binary_from_file(
                                 "Missing binary dictionary or ID bit width"
                             )
                         ids = _HybridDecoder(
-                            data[:],
+                            data,
                             start + 1,
                             len(data),
                             Int(payload[0]),

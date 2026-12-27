@@ -1,8 +1,9 @@
 """Internal bounded Parquet codec seam; page framing stays with the caller."""
 from mojo_snappy import (
     compress as snappy_compress,
-    decompress as snappy_decompress,
+    decompress_into as snappy_decompress_into,
     max_compressed_length as snappy_max_compressed_length,
+    uncompressed_length as snappy_uncompressed_length,
 )
 from .gzip import decode_gzip, encode_gzip
 from .zstd import decode_zstd, encode_zstd
@@ -30,26 +31,34 @@ def validate_codec(codec: Int) raises:
 
 
 def decompress(
-    codec: Int, data: List[UInt8], expected: Int, start: Int = 0
-) raises -> List[UInt8]:
-    """Decode a compressed section to exactly its declared size.
+    codec: Int, data: Span[UInt8, _], expected: Int, mut output: List[UInt8]
+) raises:
+    """Append a compressed section, which must decode to its declared size.
 
-    The caller applies page budgets before this allocation. Codec workspace
-    is transient and separate from page/retained column output budgets.
+    Reusing output between pages saves an allocation. The caller applies page
+    budgets first, and discards output after an error. Codec workspace is
+    transient and separate from page and retained column output budgets.
     """
+    if expected < 0:
+        raise Error("Negative decoded page size")
+    if codec == CompressionCodec.SNAPPY:
+        # Don't grow output for a size that this input can't produce: three
+        # bytes decode to at most 64.
+        if snappy_uncompressed_length(data) != expected:
+            raise Error("Snappy decoded length mismatch")
+        if UInt64(expected) * 3 > UInt64(len(data)) * 64:
+            raise Error("Snappy declared length exceeds maximum expansion")
+    var start = len(output)
+    output.resize(unsafe_uninit_length=start + expected)
+    # Every decoder below fills this span completely, or raises.
+    var target = Span(output)[start:]
     match codec:
         case CompressionCodec.SNAPPY:
-            _check_start(data, start)
-            var decoded = snappy_decompress(
-                data[start:], max_output_bytes=expected
-            )
-            if len(decoded) != expected:
-                raise Error("Snappy decoded length mismatch")
-            return decoded^
+            _ = snappy_decompress_into(data, target)
         case CompressionCodec.GZIP:
-            return decode_gzip(data, expected, start)
+            decode_gzip(data, target)
         case CompressionCodec.ZSTD:
-            return decode_zstd(data, expected, start)
+            decode_zstd(data, target)
         case _:
             raise Error("Expected a supported compressed codec")
 

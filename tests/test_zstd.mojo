@@ -7,7 +7,19 @@ from numojo.routines.creation import empty
 from pyroquet.numojo_io import NumericColumn, load_numeric
 from pyroquet.numojo_write import save_numeric, NumericWriteOptions
 from pyroquet.format import inspect_metadata, inspect_column_pages
+from pyroquet.compression import decompress
 from pyroquet.format.pages import PageLimits
+
+
+def _decompress(
+    codec: Int, data: List[UInt8], expected: Int, start: Int = 0
+) raises -> List[UInt8]:
+    """Decode behind bytes that must stay, like V2 levels in a workspace."""
+    var output: List[UInt8] = [90, 91]
+    decompress(codec, data[start:], expected, output)
+    if output[0] != 90 or output[1] != 91 or len(output) != expected + 2:
+        raise Error("Decoding changed the bytes before its output")
+    return List(output[2:])
 
 
 def test_numeric_zstd_bits_and_borrowed_ownership() raises:
@@ -154,16 +166,16 @@ def test_zstd_compression_failure_and_v2_raw_fallback() raises:
 
 
 def test_zstd_stream_rejection_and_offsets() raises:
-    from pyroquet.compression import compress, decompress
+    from pyroquet.compression import compress
 
     var source: List[UInt8] = [99, 42, 0, 0, 0]
     var encoded = compress(6, source, 1024, 1)
-    if decompress(6, encoded, 4) != [UInt8(42), 0, 0, 0]:
+    if _decompress(6, encoded, 4) != [UInt8(42), 0, 0, 0]:
         raise Error("ZSTD offset roundtrip differs")
     for size in [0, 3, 5]:
         var rejected = False
         try:
-            _ = decompress(6, encoded, size)
+            _ = _decompress(6, encoded, size)
         except:
             rejected = True
         if not rejected:
@@ -174,7 +186,7 @@ def test_zstd_stream_rejection_and_offsets() raises:
             truncated.append(encoded[i])
         var rejected = False
         try:
-            _ = decompress(6, truncated, 4)
+            _ = _decompress(6, truncated, 4)
         except:
             rejected = True
         if not rejected:
@@ -189,20 +201,20 @@ def test_zstd_stream_rejection_and_offsets() raises:
             bad.extend(encoded.copy())
         var rejected = False
         try:
-            _ = decompress(6, bad, 4)
+            _ = _decompress(6, bad, 4)
         except:
             rejected = True
         if not rejected:
             raise Error("Invalid ZSTD bytes accepted")
     var empty = compress(6, List[UInt8](), 1024)
-    if len(decompress(6, empty, 0)) != 0:
+    if len(_decompress(6, empty, 0)) != 0:
         raise Error("Empty ZSTD frame differs")
     var prefixed: List[UInt8] = [91, 92]
     prefixed.extend(encoded.copy())
-    if decompress(6, prefixed, 4, 2) != [UInt8(42), 0, 0, 0]:
+    if _decompress(6, prefixed, 4, 2) != [UInt8(42), 0, 0, 0]:
         raise Error("ZSTD level prefix was decoded")
     encoded.extend(encoded.copy())
-    if decompress(6, encoded, 8) != [UInt8(42), 0, 0, 0, 42, 0, 0, 0]:
+    if _decompress(6, encoded, 8) != [UInt8(42), 0, 0, 0, 42, 0, 0, 0]:
         raise Error("Concatenated ZSTD frames differ")
 
 

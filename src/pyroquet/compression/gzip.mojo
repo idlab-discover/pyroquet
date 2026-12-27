@@ -34,16 +34,10 @@ def _library() raises -> OwnedDLHandle:
     return library^
 
 
-def decode_gzip(
-    data: List[UInt8], expected: Int, start: Int = 0
-) raises -> List[UInt8]:
-    if (
-        expected < 0
-        or expected > 2147483647
-        or start < 0
-        or start > len(data)
-        or len(data) - start > 2147483647
-    ):
+def decode_gzip(data: Span[UInt8, _], output: MutSpan[UInt8, _]) raises:
+    """Decode every member of data, which must fill output exactly."""
+    var expected = len(output)
+    if expected > 2147483647 or len(data) > 2147483647:
         raise Error("Invalid GZIP section bounds")
     var library = _library()
     var version = library.get_function[Pointer[c_char, ImmUntrackedOrigin]](
@@ -53,7 +47,6 @@ def decode_gzip(
     var inflate = library.get_function[c_int]("inflate")
     var reset = library.get_function[c_int]("inflateReset2")
     var finish = library.get_function[c_int]("inflateEnd")
-    var output = List[UInt8](length=expected, fill=0)
     var overflow = UInt8(0)
     var stream = _ZStream(
         None, 0, 0, None, 0, 0, None, None, None, None, None, 0, 0, 0
@@ -64,13 +57,14 @@ def decode_gzip(
         != 0
     ):
         raise Error("Cannot initialize GZIP decoder")
-    var consumed = start
+    var consumed = 0
     var produced = 0
     try:
         while True:
             stream.next_in = (
                 data.unsafe_ptr()
                 .unsafe_offset(consumed)
+                .unsafe_mut_cast[False]()
                 .unsafe_origin_cast[ImmUntrackedOrigin]()
             )
             stream.avail_in = c_uint(len(data) - consumed)
@@ -109,7 +103,6 @@ def decode_gzip(
         raise err^
     if finish(pointer) != 0:
         raise Error("Cannot finalize GZIP decoder")
-    return output^
 
 
 def encode_gzip(

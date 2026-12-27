@@ -26,10 +26,18 @@ def _header(
     return h
 
 
+def _body(
+    var data: List[UInt8], h: PageHeader, codec: Int
+) raises -> List[UInt8]:
+    """Decode a body with a workspace that still holds another page."""
+    var workspace: List[UInt8] = [90, 91, 92]
+    return List(_page_body(data[:], h, codec, workspace))
+
+
 def _reject(var data: List[UInt8], h: PageHeader) raises:
     var rejected = False
     try:
-        _ = _page_body(data^, h, 2)
+        _ = _body(data^, h, 2)
     except:
         rejected = True
     if not rejected:
@@ -50,7 +58,7 @@ def test_gzip_members_and_optional_header() raises:
             wanted = [42, 0, 0, 0]
         for kind in [0, 2, 3]:
             var data = _stream(name)
-            var actual = _page_body(
+            var actual = _body(
                 data.copy(), _header(kind, len(data), len(wanted)), 2
             )
             if actual != wanted:
@@ -64,7 +72,7 @@ def test_gzip_members_and_optional_header() raises:
                 prefixed.extend(data.copy())
                 var expected: List[UInt8] = [3, 5]
                 expected.extend(wanted.copy())
-                var result = _page_body(
+                var result = _body(
                     prefixed.copy(),
                     _header(3, len(prefixed), len(expected), 2),
                     2,
@@ -74,7 +82,7 @@ def test_gzip_members_and_optional_header() raises:
     var h = _header(3, 6, 6, 2)
     h.is_compressed = False
     var raw: List[UInt8] = [3, 5, 42, 0, 0, 0]
-    if _page_body(raw.copy(), h, 2) != raw:
+    if _body(raw.copy(), h, 2) != raw:
         raise Error("V2 raw values differ")
 
 

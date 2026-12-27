@@ -6,13 +6,13 @@ from .codes import Encoding
 
 
 def decode_boolean_values(
-    data: List[UInt8], count: Int, encoding: Int = 0
+    data: Span[UInt8, _], count: Int, encoding: Int = 0
 ) raises -> BooleanColumn:
     return _decode_boolean_at(data, 0, count, encoding)
 
 
 def _decode_boolean_at(
-    data: List[UInt8], start: Int, count: Int, encoding: Int
+    data: Span[UInt8, _], start: Int, count: Int, encoding: Int
 ) raises -> BooleanColumn:
     if start < 0 or start > len(data):
         raise Error("Boolean payload start outside page")
@@ -23,7 +23,7 @@ def _decode_boolean_at(
         if len(data) - start != size:
             raise Error("Boolean PLAIN length mismatch")
         var values = List[UInt8]()
-        values.extend(Span(data)[start:])
+        values.extend(data[start:])
         if count % 8 != 0:
             values[size - 1] &= (UInt8(1) << UInt8(count % 8)) - 1
         return BooleanColumn(count, values^)
@@ -36,7 +36,7 @@ def _decode_boolean_at(
         length |= UInt32(data[start + i]) << UInt32(i * 8)
     if Int(length) != len(data) - start - 4:
         raise Error("Boolean RLE length mismatch")
-    var decoder = _HybridDecoder(data[:], start + 4, len(data), 1, count)
+    var decoder = _HybridDecoder(data, start + 4, len(data), 1, count)
     var values = List[UInt8]()
     for _ in range(size):
         values.append(0)

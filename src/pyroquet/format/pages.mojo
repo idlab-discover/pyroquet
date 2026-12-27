@@ -4,18 +4,19 @@ Page bodies are skipped, not decompressed or decoded. CRC is exposed but not
 verified. V1 and V2 sizes exclude the serialized header. Unknown page types are
 rejected until their corresponding header semantics are supported.
 """
-from std.io.file import FileHandle
 from compact_protocol import CompactReader, CompactLimits, CompactType
-from .footer import _expect, _read_footer_bytes_from_file
+from io_uring import FileRange
+from ..io.source import FileSource, PageSource
+from .footer import _expect
 from .codes import CompressionCodec, Encoding, PageHeaderField, PageType
 from .metadata import (
     ColumnChunk,
+    FileMetadata,
     _seen,
     _i32,
     _nonnegative,
     _add,
-    parse_metadata,
-    validate_file_ranges,
+    _read_metadata,
 )
 
 
@@ -242,34 +243,64 @@ def parse_page_header(
     return h
 
 
-def read_page_header(
-    mut file: FileHandle,
+def read_page_header[
+    Source: PageSource, //
+](
+    mut source: Source,
     offset: Int64,
     chunk_end: Int64,
     limits: PageLimits = PageLimits(),
 ) raises -> PageLocation:
     """Read bounded lookahead from an already validated plaintext chunk range.
 
-    Reads at most max_header_bytes, possibly including some payload. Seeks to
-    payload_offset on success. Caller must supply bounds validated for this file.
+    Looks at no more than max_header_bytes, possibly including some payload.
+    Caller must supply bounds validated for this file.
     """
     limits.validate()
     if offset < 4 or chunk_end <= offset or chunk_end > Int64(Int.max):
         raise Error("Invalid page/chunk range")
-    var count = limits.max_header_bytes
-    if Int64(count) > chunk_end - offset:
-        count = Int(chunk_end - offset)
-    _ = file.seek(Int(offset))
-    var bytes = file.read_bytes(count)
-    if len(bytes) != count:
-        raise Error("Short page-header lookahead read")
-    var header = parse_page_header(bytes^, limits)
+    var limit = Int(min(Int64(limits.max_header_bytes), chunk_end - offset))
+    var header = _parse_growing_prefix(source, Int(offset), limit, limits)
     var payload = offset + Int64(header.header_size)
     if Int64(header.compressed_page_size) > chunk_end - payload:
         raise Error("Page payload exceeds column chunk")
     var end = payload + Int64(header.compressed_page_size)
-    _ = file.seek(Int(payload))
     return PageLocation(header, offset, payload, end)
+
+
+def _parse_growing_prefix[
+    Source: PageSource, //
+](
+    mut source: Source, offset: Int, limit: Int, limits: PageLimits
+) raises -> PageHeader:
+    """Parse a header whose length is unknown until it has been parsed.
+
+    Most take a few dozen bytes, but statistics can make them much longer. A
+    prefix that parses is complete, so only the longest one decides an error.
+    """
+    var count = min(256, limit)
+    while count < limit:
+        var prefix = source.peek(offset, count)
+        try:
+            return parse_page_header(prefix^, limits)
+        except:
+            count = min(count * 16, limit)
+    return parse_page_header(source.peek(offset, limit), limits)
+
+
+def _chunk_range(col: ColumnChunk) -> FileRange:
+    """Return the validated bytes of a chunk, starting at its first page."""
+    var offset = col.data_page_offset
+    if col.dictionary_page_offset != -1:
+        offset = col.dictionary_page_offset
+    return FileRange(Int(offset), Int(col.total_compressed_size))
+
+
+def _column_chunks(metadata: FileMetadata, column: Int) -> List[FileRange]:
+    """Return the chunks of one leaf column in every row group."""
+    return [
+        _chunk_range(group.columns[column]) for group in metadata.row_groups
+    ]
 
 
 struct _ColumnPages(Movable):
@@ -303,10 +334,9 @@ struct _ColumnPages(Movable):
         max_repetition: Int,
         limits: PageLimits,
     ):
-        self.offset = col.data_page_offset
-        if col.dictionary_page_offset != -1:
-            self.offset = col.dictionary_page_offset
-        self.end = self.offset + col.total_compressed_size
+        var chunk = _chunk_range(col)
+        self.offset = Int64(chunk.offset)
+        self.end = Int64(chunk.offset + chunk.length)
         self.codec = col.codec
         self.expected_first_data = col.data_page_offset
         self.expected_dictionary = col.dictionary_page_offset
@@ -323,13 +353,15 @@ struct _ColumnPages(Movable):
         self.max_repetition = max_repetition
         self.limits = limits
 
-    def next(mut self, mut file: FileHandle) raises -> Optional[PageLocation]:
+    def next[
+        Source: PageSource, //
+    ](mut self, mut source: Source) raises -> Optional[PageLocation]:
         if self.offset == self.end:
             self._finish()
             return None
         if self.page_count >= self.limits.max_pages_per_chunk:
             raise Error("Page count exceeds configured limit")
-        var page = read_page_header(file, self.offset, self.end, self.limits)
+        var page = read_page_header(source, self.offset, self.end, self.limits)
         var h = page.header
         match h.page_type:
             case PageType.DICTIONARY_PAGE:
@@ -390,11 +422,8 @@ def inspect_column_pages(
     """Inspect one column using one open file; skip bodies and check page totals.
     """
     limits.validate()
-    var file = open(path, "r")
-    var envelope = _read_footer_bytes_from_file(file, path, metadata_limits)
-    var footer_offset = envelope.offset
-    var metadata = parse_metadata(envelope^.take_bytes(), metadata_limits)
-    validate_file_ranges(metadata, footer_offset)
+    var source = FileSource(path)
+    var metadata = _read_metadata(source, path, metadata_limits)
     if row_group < 0 or row_group >= len(metadata.row_groups):
         raise Error("Row-group index out of range")
     if column < 0 or column >= len(metadata.row_groups[row_group].columns):
@@ -409,7 +438,7 @@ def inspect_column_pages(
     )
     var pages = List[PageLocation]()
     while True:
-        var next = cursor.next(file)
+        var next = cursor.next(source)
         if not next:
             break
         pages.append(next.value())

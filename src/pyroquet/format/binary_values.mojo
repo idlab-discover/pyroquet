@@ -4,13 +4,13 @@ from ..binary_column import BinaryColumn, BinaryBuilder
 
 
 def decode_plain_binary(
-    data: List[UInt8],
+    data: Span[UInt8, _],
     count: Int,
     fixed_width: Int = 0,
     max_bytes: Int = 1073741824,
 ) raises -> BinaryColumn:
     """Materialize independent storage for callers and dictionary pages."""
-    var values = _PlainBinaryValues(Span(data), fixed_width)
+    var values = _PlainBinaryValues(data, fixed_width)
     var total = values.validate(count, max_bytes)
     var builder = BinaryBuilder(max_bytes, fixed_width, byte_capacity=total)
     for _ in range(count):

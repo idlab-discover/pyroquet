@@ -4,13 +4,13 @@ The summary API deliberately skips schema/chunk internals. Use
 pyroquet.format.inspect_metadata for schema semantics and file-range validation.
 """
 
-from std.io.file import FileHandle
 from compact_protocol import (
     CompactReader,
     CompactLimits,
     CompactType,
     FieldHeader,
 )
+from ..io.source import FileSource
 
 
 @fieldwise_init
@@ -134,49 +134,37 @@ struct _FooterBytes(Movable):
         return self.bytes^
 
 
-def _read_footer_bytes_from_file(
-    mut file: FileHandle, path: String, limits: CompactLimits = CompactLimits()
+def _read_footer_bytes(
+    mut source: FileSource,
+    path: String,
+    limits: CompactLimits = CompactLimits(),
 ) raises -> _FooterBytes:
-    """Read only magic, trailer and bounded footer bytes from one open handle.
-    """
+    """Read only magic, trailer and bounded footer bytes from one open file."""
     limits.validate()
-    var size = file.seek(0, 2)
-    if size < 12 or size > UInt64(Int.max):
+    var size = source.size()
+    if size < 12:
         raise Error(path + ": invalid Parquet file size")
-    _ = file.seek(0)
-    var magic = file.read_bytes(4)
+    var magic = source.peek(0, 4)
     if magic != [UInt8(80), 65, 82, 49]:
         raise Error(path + ": unsupported or invalid Parquet magic")
-    _ = file.seek(Int(size) - 8)
-    var tail = file.read_bytes(8)
-    if len(tail) != 8:
-        raise Error(path + ": short Parquet trailer read")
+    var tail = source.peek(size - 8, 8)
     for i in range(4):
         if tail[i + 4] != magic[i]:
             raise Error(path + ": unsupported or invalid Parquet trailer magic")
     var footer_size = UInt32(0)
     for i in range(4):
         footer_size |= UInt32(tail[i]) << UInt32(i * 8)
-    if Int(footer_size) > Int(size) - 12 or Int(footer_size) > limits.max_bytes:
+    if Int(footer_size) > size - 12 or Int(footer_size) > limits.max_bytes:
         raise Error(path + ": footer length exceeds file bounds or limit")
-    _ = file.seek(Int(size) - 8 - Int(footer_size))
-    var bytes = file.read_bytes(Int(footer_size))
-    if len(bytes) != Int(footer_size):
-        raise Error(path + ": short Parquet footer read")
-    return _FooterBytes(bytes^, Int64(size) - 8 - Int64(footer_size))
-
-
-def _read_footer_bytes(
-    path: String, limits: CompactLimits = CompactLimits()
-) raises -> _FooterBytes:
-    var file = open(path, "r")
-    return _read_footer_bytes_from_file(file, path, limits)
+    var offset = size - 8 - Int(footer_size)
+    return _FooterBytes(source.peek(offset, Int(footer_size)), Int64(offset))
 
 
 def inspect_footer(
     path: String, limits: CompactLimits = CompactLimits()
 ) raises -> FooterSummary:
-    var envelope = _read_footer_bytes(path, limits)
+    var source = FileSource(path)
+    var envelope = _read_footer_bytes(source, path, limits)
     try:
         return parse_footer(envelope^.take_bytes(), limits)
     except error:

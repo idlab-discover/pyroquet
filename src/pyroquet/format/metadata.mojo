@@ -11,7 +11,8 @@ from compact_protocol import (
     CompactType,
     FieldHeader,
 )
-from .footer import _expect, _struct_list, _read_footer_bytes
+from .footer import _expect, _struct_list, _FooterBytes, _read_footer_bytes
+from ..io.source import FileSource
 
 
 struct SchemaElement(Copyable, Movable):
@@ -599,11 +600,25 @@ def inspect_metadata(
 ) raises -> FileMetadata:
     """Read a local plaintext footer and validate schema, chunks, and file ranges.
     """
-    var envelope = _read_footer_bytes(path, limits)
+    var source = FileSource(path)
+    var envelope = _read_footer_bytes(source, path, limits)
     try:
-        var offset = envelope.offset
-        var metadata = parse_metadata(envelope^.take_bytes(), limits)
-        validate_file_ranges(metadata, offset)
-        return metadata^
+        return _validated_metadata(envelope^, limits)
     except error:
         raise Error(path + ": " + String(error))
+
+
+def _read_metadata(
+    mut source: FileSource, path: String, limits: CompactLimits
+) raises -> FileMetadata:
+    """Read and validate the footer of an open file."""
+    return _validated_metadata(_read_footer_bytes(source, path, limits), limits)
+
+
+def _validated_metadata(
+    var envelope: _FooterBytes, limits: CompactLimits
+) raises -> FileMetadata:
+    var offset = envelope.offset
+    var metadata = parse_metadata(envelope^.take_bytes(), limits)
+    validate_file_ranges(metadata, offset)
+    return metadata^
