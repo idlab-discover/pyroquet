@@ -1,8 +1,8 @@
 # Building and distribution
 
 Pyroquet 0.2.0 is distributed as source on
-[GitHub](https://github.com/idlab-discover/pyroquet). The release includes GitHub's
-source archives. No PyPI or Conda channel package is published by this project.
+[GitHub](https://github.com/idlab-discover/pyroquet). Build a later revision from a
+clone with its submodules. GitHub's source archives leave them out. No PyPI or Conda channel package is published by this project.
 
 ## Conda package candidate
 
@@ -12,6 +12,10 @@ for Linux x86-64. Build and test it with:
 ```sh
 pixi run --locked -e packaging conda-build
 ```
+
+Check out the submodules first. The task builds and tests the io_uring recipe in
+`deps/flywheel/deps/io_uring/conda.recipe`, and then the packages in `conda.recipe`,
+which find it in the output channel. Its tests need a host that permits io_uring.
 
 This invokes Rattler-Build 0.76.1, installs `pyroquet.mojoc` and
 `compact_protocol.mojoc` under `lib/mojo`, and tests the installed artifact with
@@ -25,14 +29,14 @@ packages are available, Pixi and Rattler both use the same local recipes in
 source archive against a SHA-256 digest. The pinned upstream NuMojo revision
 targets Mojo 1.3.0 and MAX core 26.8.0 and builds without local patches.
 
-All three packages live in the output channel. Keep the two dependency packages
+All four packages live in the output channel. Keep the three dependency packages
 with the Pyroquet artifact. Pyroquet pins their build strings and includes no
 dependency modules. The local builds are for this project and are separate from
 the packages published on modular-community.
 
 To test the local artifact, add the absolute `file:///.../build/conda` channel
 before the Modular and conda-forge channels in a fresh Pixi
-project, then add `pyroquet ==0.2.0 mojo130_1`. Set the following in the consumer manifest
+project, then add `pyroquet ==0.2.0 mojo130_2`. Set the following in the consumer manifest
 so the native codec loader finds the environment's libraries:
 
 ```toml
@@ -53,21 +57,27 @@ build or submitted PR does not establish that the package is published.
 
 The supported target is Linux x86-64. Install Git, Python 3, Pixi 0.87.0 and
 uv 0.12.10, then run `python3 tools/bootstrap.py` from a clean checkout.
-Bootstrap installs the locked Pixi environment and sets up pinned independent
-readers in `build/oracle-uv`. Pixi builds both Mojo dependencies on first
-install without using sibling checkouts.
+Bootstrap fetches missing submodules, installs the locked Pixi environment and sets
+up pinned independent readers in `build/oracle-uv`. Pixi builds the Mojo
+dependencies on first install without using sibling checkouts.
 
 | Dependency | Pinned version |
 |---|---|
 | Mojo | 1.3.0 |
 | NuMojo | 0.12.0 at [b377ba1](https://github.com/Mojo-Numerics-and-Algorithms-group/NuMojo/commit/b377ba1af5169bedf7ccd2dd2f4887159a58e17a) (`mojo130_b377ba1_2`) |
 | mojo-snappy | 0.2.1 (`mojo130_1`) |
+| io_uring | the submodule that `deps/flywheel` pins |
 | MAX core (required by NuMojo) | 26.8.0 |
 | zlib | 1.3.2 |
 | ZSTD | 1.5.7 |
 
-Keep the checkout in its installed location. If it moves, run
-`pixi reinstall --locked` to regenerate toolchain paths before rebuilding.
+To update io_uring, run `git submodule update --init --remote deps/flywheel` and
+`git submodule update --init --recursive`, then `pixi update mojo-io-uring`, and
+commit the submodule with `pixi.lock`.
+
+Keep the checkout in its installed location. If it moves, run `pixi clean` and then
+`pixi install --locked`. Its environments contain absolute paths, and
+`pixi reinstall` refuses to repair them.
 
 ## Build and consume the library
 
@@ -84,8 +94,8 @@ pixi run --locked ./build/app
 ```
 
 To import the precompiled packages instead, build both packages above and use
-`-I build` in place of `-I src`. The locked environment, which supplies NuMojo and
-mojo-snappy, is still required. Use absolute include paths when building elsewhere.
+`-I build` in place of `-I src`. The locked environment, which supplies NuMojo,
+mojo-snappy and io_uring, is still required. Use absolute include paths when building elsewhere.
 
 The `.mojoc` files are tied to the pinned Mojo toolchain. They are not standalone
 executables or self-contained installations. Run consumers through Pixi to use
@@ -105,7 +115,7 @@ branches, manual dispatch can enable large qualification.
 
 The workflow uploads qualification reports and stdout/stderr logs, including
 independent writer results. A separate package job tests an isolated Conda installation and uploads the
-three packages, SHA256SUMS and SOURCE_COMMIT. Annotated version tags on main call
+four packages, SHA256SUMS and SOURCE_COMMIT. Annotated version tags on main call
 the same CI workflow, verify versions and checksums, and create a draft GitHub
 release with these artifacts. Channel publication remains separate. See the [qualification workflow](../tests/release/README.md)
 for the checks and evidence contracts.

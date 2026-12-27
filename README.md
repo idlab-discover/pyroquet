@@ -16,21 +16,21 @@ Install Git, Python 3, [Pixi](https://pixi.sh) **0.87.0** and
 [uv](https://docs.astral.sh/uv/) **0.12.10**, then:
 
 ```sh
-git clone https://github.com/idlab-discover/pyroquet.git
+git clone --recurse-submodules https://github.com/idlab-discover/pyroquet.git
 cd pyroquet
 python3 tools/bootstrap.py
 pixi run --locked package
 ```
 
 The bootstrap script installs the pinned toolchain and development readers.
-Pixi builds NuMojo and mojo-snappy from checksum-pinned sources.
+Pixi builds NuMojo and mojo-snappy from checksum-pinned sources, and
+[io_uring](https://github.com/Str-Gen/io_uring) from the submodule in `deps/flywheel`.
 Existing environments are checked against the pins.
 
-The [Flywheel](https://github.com/Str-Gen/flywheel) integration test reads
-Parquet pages through bounded file windows. Run `pixi run --locked test-flywheel`
-from a Git checkout to fetch the pinned submodule at `deps/flywheel` and
-check the page contents. The same test runs in `pixi run --locked check`.
-The core reader and the Conda package remain independent of Flywheel.
+Files are read through io_uring, and with `pread` where that is blocked. The
+library uses only the io_uring package. An integration test also reads Parquet
+pages with [Flywheel](https://github.com/Str-Gen/flywheel), which supplies that
+package; run it with `pixi run --locked test-flywheel`.
 
 The release workflow builds a Conda package and attaches it to a draft GitHub
 release after qualification. See [building and distribution](docs/distribution.md)
@@ -80,7 +80,8 @@ def main() raises:
     print(table.column(0).name(), table.num_rows())
 ```
 
-The default is one worker. See [table loading](docs/format-and-api.md#tables-budgets-and-publication)
+The default is one worker. For a large file that isn't cached and that you load
+once, `direct=True` can be faster, because it bypasses the page cache. See [table loading](docs/format-and-api.md#tables-budgets-and-publication)
 for the scope of parallelism and the memory budget.
 
 ## What can I read and write?

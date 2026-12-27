@@ -95,17 +95,32 @@ Typed column access checks requested logical identity.
 `load_table(path, projection, workers=4)` can decode up to four adjacent
 numeric fields of a flat projection at once. The keyword-only worker count
 must be positive and defaults to one. Each column has a private page
-cursor, dictionary and output. Workers share a single open file and hold
-its lock only for the next header and compressed page read. The loader
-finishes each numeric group before charging the next variable-length
-column. Results and errors follow projection order. All workers join
-before any error leaves the loader.
+cursor, dictionary and output. The loader finishes each numeric group
+before charging the next variable-length column. Results and errors
+follow projection order. All workers join before any error leaves the
+loader.
 
-Allow one active set of page buffers, codec workspace and dictionary per
-worker in addition to the selected output. The same aggregate output
-limit applies at every worker count. An empty projection still retains
-the input row count. The nested loader and individual column APIs keep
-their existing execution model.
+Every loader reads column chunks ahead of the decoder. Workers share one open
+file, and each has its own queue of reads, so none waits for another. A worker
+claims the next column as soon as it has requested the last bytes of the current
+one. Columns with the most uncompressed bytes come first. Reads use io_uring. If
+the system blocks it, they use `pread`, one at a time, when their bytes are needed.
+
+| Memory for reading, per worker | Bound |
+|---|---|
+| Read-ahead | 512 KiB, in two windows of 256 KiB |
+| Read-ahead with `direct=True` | 1 MiB, in four windows |
+| One stored page, if it crosses windows | `max_page_bytes` |
+| One decoded page, if it is compressed | `max_page_bytes` |
+
+These bounds don't depend on the size of a chunk. Allow one dictionary per worker
+in addition, and the selected output. The same aggregate output limit applies at
+every worker count. An empty projection still retains the input row count. The
+nested loader and individual column APIs use one worker.
+
+`load_table(path, direct=True)` bypasses the page cache with `O_DIRECT`. It
+suits a large file that isn't cached and won't be read again soon. Loading a
+cached file this way is slower. It raises if the filesystem doesn't support it.
 
 Reader output budget: 1 GiB default; raise `max_output_bytes` for larger loads.
 Page/footer/writer budgets bound corresponding staging areas. Output budgets
