@@ -19,20 +19,41 @@ from io_uring import (
 )
 from .source import PageSource
 
-comptime WINDOW_BYTES = 128 * 1024
-"""The size of one read."""
-comptime WINDOWS = 2
-"""The windows that one reader holds.
 
-The kernel already reads ahead of these. More of them push the bytes that the
-decoder needs next out of the CPU's cache, which was slower even on files that
-came from the drive.
-"""
-comptime DIRECT_WINDOWS = 8
-"""The windows for direct I/O, where nothing else reads ahead.
+@fieldwise_init
+struct ReadAhead(ImplicitlyCopyable):
+    """How far one reader reads ahead, which bounds its memory."""
 
-The queue allocates as much again if a chunk isn't aligned, which is usual.
-"""
+    var windows: Int
+    """The most buffers that it holds, at least two."""
+    var window_bytes: Int
+    """The size of one read and its buffer, which is a power of two."""
+
+    @staticmethod
+    def buffered(readers: Int) -> Self:
+        """Share 2 MiB between up to 8 readers. Further ones add 256 KiB each.
+
+        The kernel already reads ahead of these windows. Every read hands over
+        to a kernel thread, so a lone reader wants large ones. Many readers
+        with large windows push bytes out of the CPU's cache before they are
+        decoded, which was slower even for files that came from the drive.
+        """
+        var bytes = 1024 * 1024
+        while bytes > 128 * 1024 and bytes * readers > 1024 * 1024:
+            bytes //= 2
+        return Self(2, bytes)
+
+    @staticmethod
+    def direct() -> Self:
+        """Hold 1 MiB for direct I/O, where nothing else reads ahead.
+
+        The queue allocates as much again if a chunk isn't aligned, which is
+        usual.
+        """
+        return Self(8, 128 * 1024)
+
+    def bytes(self) -> Int:
+        return self.windows * self.window_bytes
 
 
 # _get_owned_interior is private to the standard library, so keep it here. It
@@ -46,6 +67,8 @@ struct ReadPlan(Movable):
     var _columns: List[List[FileRange]]
     var _order: List[Int]
     var _next: Int64
+    var _longest: Int
+    """The bytes of the longest chunk."""
 
     def __init__(out self, var columns: List[List[FileRange]]):
         """Plan to decode columns in the order listed.
@@ -56,6 +79,10 @@ struct ReadPlan(Movable):
         self._columns = columns^
         self._order = [i for i in range(len(self._columns))]
         self._next = 0
+        self._longest = 0
+        for chunks in self._columns:
+            for chunk in chunks:
+                self._longest = max(self._longest, chunk.length)
 
     def __init__(
         out self, var columns: List[List[FileRange]], costs: List[Int]
@@ -109,15 +136,15 @@ struct _Window(Movable):
 struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
     """Sequential access to the claimed columns of a plan, for one thread.
 
-    Holds at most `windows` buffers of WINDOW_BYTES, counting those in flight,
-    plus one page or header that crosses them. A failed read raises only when
+    Holds at most the buffers of its ReadAhead, counting those in flight, plus
+    one page or header that crosses them. A failed read raises only when
     its bytes are used. Dropping the reader waits for the reads in flight.
     """
 
     var _queue: ReadQueue[AlignedBuffer]
     var _file: SharedFile
     var _plan: ImmPointer[ReadPlan, Self.plan_origin]
-    var _limit: Int
+    var _ahead: ReadAhead
     var _buffers: Int
     """Buffers allocated so far."""
     var _free: List[AlignedBuffer]
@@ -139,14 +166,14 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         file: SharedFile,
         plan: ImmPointer[ReadPlan, Self.plan_origin],
         *,
-        windows: Int = WINDOWS,
+        ahead: ReadAhead = .buffered(1),
     ) raises:
         self._queue = ReadQueue[AlignedBuffer](
-            depth=windows, allow_fallback=True
+            depth=ahead.windows, allow_fallback=True
         )
         self._file = file
         self._plan = plan
-        self._limit = windows
+        self._ahead = ahead
         self._buffers = 0
         self._free = []
         self._windows = []
@@ -183,7 +210,7 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
 
         Both this and `take` need offsets that never decrease within a chunk.
         """
-        if length > WINDOW_BYTES // 2:
+        if length > self._ahead.window_bytes // 2:
             return self._read_alone(offset, length)
         var result = List[UInt8](capacity=length)
         if length == 0:
@@ -273,7 +300,7 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
     def _request(mut self) raises:
         """Request as many windows as there are buffers."""
         var added = False
-        while len(self._free) or self._buffers < self._limit:
+        while len(self._free) or self._buffers < self._ahead.windows:
             var column = self._claimed[len(self._claimed) - 1]
             ref chunks = self._plan[]._columns[column]
             if self._next_chunk == len(chunks):
@@ -289,8 +316,9 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
                 chunk.offset + self._requested,
                 # Direct reads avoid a copy if they start at a multiple of this.
                 min(
-                    WINDOW_BYTES
-                    - (chunk.offset + self._requested) % WINDOW_BYTES,
+                    self._ahead.window_bytes
+                    - (chunk.offset + self._requested)
+                    % self._ahead.window_bytes,
                     chunk.length - self._requested,
                 ),
             )
@@ -298,7 +326,9 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
             if len(self._free):
                 buffer = self._free.pop()
             else:
-                buffer = AlignedBuffer(WINDOW_BYTES)
+                buffer = AlignedBuffer(
+                    min(self._ahead.window_bytes, self._plan[]._longest)
+                )
                 self._buffers += 1
             var id = self._queue.read(self._file, range, buffer^)
             self._windows.append(_Window(column, self._next_chunk, range, id))

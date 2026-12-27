@@ -106,12 +106,12 @@ claims the next column as soon as it has requested the last bytes of the current
 one. Columns with the most uncompressed bytes come first. Reads use io_uring. If
 the system blocks it, they use `pread`, one at a time, when their bytes are needed.
 
-| Memory for reading, per worker | Bound |
+| Memory for reading | Bound |
 |---|---|
-| Read-ahead | 256 KiB, in two windows of 128 KiB |
-| Read-ahead with `direct=True` | 2 MiB: eight windows, and as much again to align reads |
-| One stored page, if it crosses windows | `max_page_bytes` |
-| One decoded page, if it is compressed | `max_page_bytes` |
+| Read-ahead | 2 MiB for up to 8 workers, and 256 KiB for each further one |
+| Read-ahead with `direct=True` | 2 MiB per worker, of which half serves to align reads |
+| One stored page per worker, if it crosses windows | `max_page_bytes` |
+| One decoded page per worker, if it is compressed | `max_page_bytes` |
 
 These bounds don't depend on the size of a chunk. Allow one dictionary per worker
 in addition, and the selected output. The same aggregate output limit applies at

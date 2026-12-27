@@ -14,10 +14,8 @@ from pyroquet.format import (
 from pyroquet.format.flat_pages import _page_body
 from pyroquet.format.pages import PageLimits, PageLocation
 from pyroquet.io.read_ahead import (
-    DIRECT_WINDOWS,
-    WINDOW_BYTES,
-    WINDOWS,
     ChunkReader,
+    ReadAhead,
     ReadPlan,
 )
 from pyroquet.io.source import FileSource
@@ -34,7 +32,10 @@ from pyroquet.table_write import (
 )
 from temp_directory import TestDirectory
 
-comptime BIG = (DIRECT_WINDOWS + 1) * WINDOW_BYTES + 77
+comptime WINDOW_BYTES = 128 * 1024
+comptime SMALL = ReadAhead(2, WINDOW_BYTES)
+"""The smallest windows, which make most pages cross them."""
+comptime BIG = 9 * WINDOW_BYTES + 77
 """The size of a chunk that no reader can hold at once."""
 
 
@@ -117,7 +118,9 @@ def test_method() raises:
         var path = directory + "/bytes"
         _write_pattern(path, 10)
         var plan = ReadPlan([[FileRange(0, 10)]])
-        var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+        var reader = ChunkReader(
+            FileSource(path).share(), Pointer(to=plan), ahead=SMALL
+        )
         print("read method:", reader.method())
         var expected = getenv("PYROQUET_EXPECT_READ_METHOD")
         if expected:
@@ -133,7 +136,7 @@ def test_ranges_across_windows() raises:
             for step in [1000, 65536, 100001, WINDOW_BYTES, 3 * WINDOW_BYTES]:
                 var plan = ReadPlan([[FileRange(start, BIG)]])
                 var reader = ChunkReader(
-                    FileSource(path).share(), Pointer(to=plan)
+                    FileSource(path).share(), Pointer(to=plan), ahead=SMALL
                 )
                 assert_equal(reader.next_column().value(), 0)
                 reader.next_chunk()
@@ -156,7 +159,9 @@ def test_peek_and_take_at_every_boundary_offset() raises:
         _write_pattern(path, BIG)
         for back in range(0, 41):
             var plan = ReadPlan([[FileRange(3, BIG - 3)]])
-            var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+            var reader = ChunkReader(
+                FileSource(path).share(), Pointer(to=plan), ahead=SMALL
+            )
             _ = reader.next_column()
             reader.next_chunk()
             var offset = 2 * WINDOW_BYTES - back
@@ -173,14 +178,14 @@ def test_bound_does_not_grow_with_the_chunk() raises:
     with TestDirectory() as directory:
         var path = directory + "/bytes"
         _write_pattern(path, 4 * BIG)
-        for windows in [WINDOWS, DIRECT_WINDOWS]:
+        for ahead in [SMALL, ReadAhead.direct()]:
             var chunks = List[List[FileRange]]()
             for i in range(4):
                 chunks.append([FileRange(i * BIG, BIG)])
-            assert_true(BIG > windows * WINDOW_BYTES)
+            assert_true(BIG > ahead.bytes())
             var plan = ReadPlan(chunks^)
             var reader = ChunkReader(
-                FileSource(path).share(), Pointer(to=plan), windows=windows
+                FileSource(path).share(), Pointer(to=plan), ahead=ahead
             )
             while case .some(var c) = reader.next_column():
                 reader.next_chunk()
@@ -188,10 +193,32 @@ def test_bound_does_not_grow_with_the_chunk() raises:
                     _check(
                         reader.take(c * BIG + at, 30000), c * BIG + at, 30000
                     )
-                    assert_true(reader._buffers <= windows)
-                    assert_true(len(reader._windows) <= windows)
-                    assert_true(reader._queue.pending() <= windows)
+                    assert_true(reader._buffers <= ahead.windows)
+                    assert_true(len(reader._windows) <= ahead.windows)
+                    assert_true(reader._queue.pending() <= ahead.windows)
                     assert_true(reader._page.capacity() <= 30000)
+
+
+def test_read_ahead_is_shared_between_readers() raises:
+    for readers in range(1, 200):
+        var ahead = ReadAhead.buffered(readers)
+        assert_true(ahead.windows >= 2)
+        assert_true(ahead.bytes() >= 256 * 1024)
+        assert_true(
+            readers * ahead.bytes()
+            <= 2 * 1024 * 1024 + max(0, readers - 8) * 256 * 1024
+        )
+    # Small chunks get small buffers.
+    with TestDirectory() as directory:
+        var path = directory + "/bytes"
+        _write_pattern(path, 1000)
+        var plan = ReadPlan([[FileRange(0, 300)], [FileRange(300, 700)]])
+        var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+        for expected in [0, 300]:
+            _ = reader.next_column()
+            reader.next_chunk()
+            _check(reader.take(expected, 300), expected, 300)
+            assert_equal(len(reader._windows[0].buffer.value()), 700)
 
 
 def test_page_buffers_have_the_exact_size() raises:
@@ -199,7 +226,9 @@ def test_page_buffers_have_the_exact_size() raises:
         var path = directory + "/bytes"
         _write_pattern(path, BIG)
         var plan = ReadPlan([[FileRange(0, BIG)]])
-        var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+        var reader = ChunkReader(
+            FileSource(path).share(), Pointer(to=plan), ahead=SMALL
+        )
         _ = reader.next_column()
         reader.next_chunk()
         var at = 0
@@ -228,7 +257,9 @@ def test_abandoned_columns_leave_later_ones_intact() raises:
             for i in range(6):
                 chunks.append([FileRange(i * BIG, BIG)])
             var plan = ReadPlan(chunks^)
-            var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+            var reader = ChunkReader(
+                FileSource(path).share(), Pointer(to=plan), ahead=SMALL
+            )
             while case .some(var c) = reader.next_column():
                 reader.next_chunk()
                 _check(reader.take(c * BIG, used), c * BIG, used)
@@ -237,7 +268,9 @@ def test_abandoned_columns_leave_later_ones_intact() raises:
             var plan = ReadPlan(
                 [[FileRange(100 * BIG, BIG)], [FileRange(0, BIG)]]
             )
-            var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+            var reader = ChunkReader(
+                FileSource(path).share(), Pointer(to=plan), ahead=SMALL
+            )
             _ = reader.next_column()
             reader.next_chunk()
             with assert_raises():
@@ -256,7 +289,7 @@ def test_drop_with_reads_in_flight() raises:
             var reader = ChunkReader(
                 FileSource(path).share(),
                 Pointer(to=plan),
-                windows=DIRECT_WINDOWS,
+                ahead=ReadAhead.direct(),
             )
             _ = reader.next_column()
             reader.next_chunk()
@@ -268,7 +301,9 @@ def test_misuse_raises() raises:
         var path = directory + "/bytes"
         _write_pattern(path, BIG)
         var plan = ReadPlan([[FileRange(100, 50), FileRange(500, 50)]])
-        var reader = ChunkReader(FileSource(path).share(), Pointer(to=plan))
+        var reader = ChunkReader(
+            FileSource(path).share(), Pointer(to=plan), ahead=SMALL
+        )
         _ = reader.next_column()
         reader.next_chunk()
         with assert_raises():
@@ -346,14 +381,14 @@ def test_truncated_files() raises:
 
 
 def _load_from(
-    path: String, whole: String, leaves: List[Int], workers: Int, windows: Int
+    path: String, whole: String, leaves: List[Int], workers: Int
 ) raises -> List[Column]:
     """Load columns of one file with the metadata of another."""
     var metadata = inspect_metadata(whole)
     var columns = List[Column]()
     _load_group(
         FileSource(path).share(),
-        windows,
+        False,
         metadata,
         [leaf + 1 for leaf in leaves],
         leaves,
@@ -369,7 +404,7 @@ def _error(
     path: String, whole: String, leaves: List[Int], workers: Int
 ) raises -> String:
     try:
-        _ = _load_from(path, whole, leaves, workers, WINDOWS)
+        _ = _load_from(path, whole, leaves, workers)
     except error:
         return String(error)
     raise Error("Expected a read error")
@@ -393,13 +428,25 @@ def test_read_errors_with_several_workers() raises:
             [2, 5, 0, 3],
         ]
         for order in orders:
-            var expected = _error(cut, whole, order, 1)
+            # The first failing column of the projection is reported.
+            var first = 0
+            while order[first] < 3:
+                first += 1
+            ref chunk = metadata.row_groups[0].columns[order[first]]
             for _ in range(10):
-                for workers in [2, 4, 8]:
-                    assert_equal(_error(cut, whole, order, workers), expected)
+                for workers in [1, 2, 4, 8]:
+                    var error = _error(cut, whole, order, workers)
+                    var offset = Int(error.split("offset ")[1].split(",")[0])
+                    assert_true(offset >= Int(chunk.data_page_offset))
+                    assert_true(
+                        offset
+                        < Int(
+                            chunk.data_page_offset + chunk.total_compressed_size
+                        )
+                    )
         # The columns that are still there load, also after failed ones.
         for workers in [1, 2, 8]:
-            var columns = _load_from(cut, whole, [2, 0, 1], workers, WINDOWS)
+            var columns = _load_from(cut, whole, [2, 0, 1], workers)
             var keys = [2, 0, 1]
             for i in range(3):
                 ref column = columns[i].numeric[DType.uint32]()

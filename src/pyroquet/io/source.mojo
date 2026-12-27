@@ -15,9 +15,8 @@ trait PageSource:
 struct FileSource(Movable, PageSource):
     """Exact reads that each depend on the one before.
 
-    A read of several MiB, such as the footer of a wide table, is split into
-    pieces that run at once. Column chunks go through a ChunkReader over
-    `share`.
+    There is nothing to overlap, so this uses pread, which saves setting up a
+    ring. Column chunks go through a ChunkReader over `share`.
     """
 
     var _path: String
@@ -34,7 +33,7 @@ struct FileSource(Movable, PageSource):
         if size > UInt64(Int.max):
             raise Error(path + ": file is too large")
         self._size = Int(size)
-        self._reader = PositionedReader(allow_fallback=True)
+        self._reader = PositionedReader.synchronous()
 
     def size(self) -> Int:
         return self._size

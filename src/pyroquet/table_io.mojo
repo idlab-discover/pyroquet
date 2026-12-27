@@ -11,9 +11,8 @@ from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
 from .format.metadata import FileMetadata, _read_metadata
 from .format.pages import PageLimits, _column_chunks
 from .io.read_ahead import (
-    DIRECT_WINDOWS,
-    WINDOWS,
     ChunkReader,
+    ReadAhead,
     ReadPlan,
 )
 from .io.source import FileSource
@@ -45,7 +44,7 @@ def _numeric_column(
 
 def _load_group(
     file: SharedFile,
-    windows: Int,
+    direct: Bool,
     metadata: FileMetadata,
     indices: ImmSpan[Int, _],
     leaves: ImmSpan[Int, _],
@@ -61,6 +60,7 @@ def _load_group(
     """
     var count = len(indices)
     var readers = min(workers, count)
+    var ahead = ReadAhead.direct() if direct else ReadAhead.buffered(readers)
     # The decoder's work grows with what it unpacks more than with what is read.
     var costs = List[Int]()
     for leaf in leaves:
@@ -90,7 +90,7 @@ def _load_group(
     # boundary cannot propagate exceptions.
     def work(worker: Int) {imm}:
         try:
-            var reader = ChunkReader(file, claimed, windows=windows)
+            var reader = ChunkReader(file, claimed, ahead=ahead)
             var workspace = List[UInt8]()
             while case .some(var i) = reader.next_column():
                 try:
@@ -139,7 +139,8 @@ def load_table(
     Variable arenas are charged serially. All workers join before returning or
     raising.
 
-    Read-ahead holds at most 256 KiB per worker, however large the chunks are.
+    Read-ahead holds at most 2 MiB for up to 8 workers, and 256 KiB for each
+    further one, however large the chunks are.
     Besides that, budget for one stored and one decoded page per worker.
 
     Set direct to bypass the page cache with O_DIRECT, for a large file that
@@ -231,7 +232,6 @@ def load_table(
         if not matched:
             raise Error("Selected field is not a supported flat column")
     var file = source^.share(direct=direct)
-    var windows = DIRECT_WINDOWS if direct else WINDOWS
     var columns = List[Column](capacity=len(indices))
     # Decode numeric columns in parallel if there are several in a row. One reader
     # on this thread handles everything between those.
@@ -256,7 +256,7 @@ def load_table(
         if parallel[i]:
             _load_group(
                 file,
-                windows,
+                direct,
                 metadata,
                 Span(indices)[i:end],
                 Span(leaves)[i:end],
@@ -270,7 +270,8 @@ def load_table(
         var plan = ReadPlan(
             [_column_chunks(metadata, leaf) for leaf in leaves[i:end]]
         )
-        var reader = ChunkReader(file, Pointer(to=plan), windows=windows)
+        var ahead = ReadAhead.direct() if direct else ReadAhead.buffered(1)
+        var reader = ChunkReader(file, Pointer(to=plan), ahead=ahead)
         var workspace = List[UInt8]()
         while reader.next_column():
             var index = indices[i]
