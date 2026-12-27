@@ -19,7 +19,7 @@ from io_uring import (
 )
 from .source import PageSource
 
-comptime WINDOW_BYTES = 256 * 1024
+comptime WINDOW_BYTES = 128 * 1024
 """The size of one read."""
 comptime WINDOWS = 2
 """The windows that one reader holds.
@@ -28,7 +28,7 @@ The kernel already reads ahead of these. More of them push the bytes that the
 decoder needs next out of the CPU's cache, which was slower even on files that
 came from the drive.
 """
-comptime DIRECT_WINDOWS = 4
+comptime DIRECT_WINDOWS = 8
 """The windows for direct I/O, where nothing else reads ahead."""
 
 

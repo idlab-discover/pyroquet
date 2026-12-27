@@ -28,7 +28,8 @@ from pyroquet.table_write import (
 )
 from temp_directory import TestDirectory
 
-comptime BIG = 5 * WINDOW_BYTES + 77
+comptime BIG = (DIRECT_WINDOWS + 1) * WINDOW_BYTES + 77
+"""The size of a chunk that no reader can hold at once."""
 
 
 def _byte(offset: Int) -> UInt8:

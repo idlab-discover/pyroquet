@@ -142,7 +142,7 @@ def load_table(
     Variable arenas are charged serially. All workers join before returning or
     raising.
 
-    Read-ahead holds at most 512 KiB per worker, however large the chunks are.
+    Read-ahead holds at most 256 KiB per worker, however large the chunks are.
     Besides that, budget for one stored and one decoded page per worker.
 
     Set direct to bypass the page cache with O_DIRECT, for a large file that

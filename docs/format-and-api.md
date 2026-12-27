@@ -108,8 +108,8 @@ the system blocks it, they use `pread`, one at a time, when their bytes are need
 
 | Memory for reading, per worker | Bound |
 |---|---|
-| Read-ahead | 512 KiB, in two windows of 256 KiB |
-| Read-ahead with `direct=True` | 1 MiB, in four windows |
+| Read-ahead | 256 KiB, in two windows of 128 KiB |
+| Read-ahead with `direct=True` | 1 MiB, in eight windows |
 | One stored page, if it crosses windows | `max_page_bytes` |
 | One decoded page, if it is compressed | `max_page_bytes` |
 
