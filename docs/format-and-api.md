@@ -100,16 +100,17 @@ before charging the next variable-length column. Results and errors
 follow projection order. All workers join before any error leaves the
 loader.
 
-Every loader reads column chunks ahead of the decoder. Workers share one open
-file, and each has its own queue of reads, so none waits for another. A worker
+Every loader reads column chunks ahead of the decoder. Each worker has its own
+Flywheel reader over the same open file, so none waits for another. A worker
 claims the next column as soon as it has requested the last bytes of the current
 one. Columns with the most uncompressed bytes come first. Reads use io_uring. If
-the system blocks it, they use `pread`, one at a time, when their bytes are needed.
+the system blocks it, or the selected chunks fit in one read, they use `pread`.
+Readers reopen the file through `/proc/self/fd`, so `/proc` must be mounted.
 
 | Memory for reading | Bound |
 |---|---|
 | Read-ahead | 2 MiB for up to 8 workers, and 256 KiB for each further one |
-| Read-ahead with `direct=True` | 2 MiB per worker, of which half serves to align reads |
+| Read-ahead with `direct=True` | 2 MiB per worker, plus 512 KiB to align reads |
 | One stored page per worker, if it crosses windows | `max_page_bytes` |
 | One decoded page per worker, if it is compressed | `max_page_bytes` |
 
@@ -120,7 +121,8 @@ nested loader and individual column APIs use one worker.
 
 `load_table(path, direct=True)` bypasses the page cache with `O_DIRECT`. It
 suits a large file that isn't cached and won't be read again soon. Loading a
-cached file this way is slower. It raises if the filesystem doesn't support it.
+cached file this way is slower. It raises if the filesystem doesn't support it or
+the system blocks io_uring.
 
 Reader output budget: 1 GiB default; raise `max_output_bytes` for larger loads.
 Page/footer/writer budgets bound corresponding staging areas. Output budgets

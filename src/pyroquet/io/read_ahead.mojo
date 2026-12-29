@@ -1,33 +1,29 @@
 """Column chunks read ahead of the decoder, within a fixed amount of memory.
 
 A ReadPlan lists the file ranges of every selected column. Each worker owns one
-ChunkReader, which claims columns from the plan and keeps windows of them in
-flight while the worker decodes earlier ones. The next column is claimed as soon
-as the current one has no more bytes to request, so the drive stays busy across
+ChunkReader, which claims columns from the plan. Flywheel loads the next window
+while the worker decodes the current one. The next column is claimed as soon as
+the current one has no more bytes to request, so the drive stays busy across
 column boundaries.
 """
 
 from std.atomic import Atomic
-from std.memory import unsafe_memcpy
-from io_uring import (
-    AlignedBuffer,
-    FileRange,
-    Finished,
-    ReadQueue,
-    RequestId,
-    SharedFile,
-)
+from flywheel import BatchReader, ReadMethod, Sample
+from io_uring import FileRange, SharedFile
 from .source import PageSource
 
 
 @fieldwise_init
 struct ReadAhead(ImplicitlyCopyable):
-    """How far one reader reads ahead, which bounds its memory."""
+    """How one reader loads its windows, which bounds its memory."""
 
-    var windows: Int
-    """The most buffers that it holds, at least two."""
+    comptime WINDOWS = 2
+    """The window being decoded, and the one being read."""
+
     var window_bytes: Int
     """The size of one read and its buffer, which is a power of two."""
+    var bypass_cache: Bool
+    """Whether to read with O_DIRECT."""
 
     @staticmethod
     def buffered(readers: Int) -> Self:
@@ -41,19 +37,15 @@ struct ReadAhead(ImplicitlyCopyable):
         var bytes = 1024 * 1024
         while bytes > 128 * 1024 and bytes * readers > 1024 * 1024:
             bytes //= 2
-        return Self(2, bytes)
+        return Self(bytes, bypass_cache=False)
 
     @staticmethod
     def direct() -> Self:
-        """Hold 1 MiB for direct I/O, where nothing else reads ahead.
-
-        The queue allocates as much again if a chunk isn't aligned, which is
-        usual.
-        """
-        return Self(8, 128 * 1024)
+        """Hold 2 MiB for direct I/O, where nothing else reads ahead."""
+        return Self(1024 * 1024, bypass_cache=True)
 
     def bytes(self) -> Int:
-        return self.windows * self.window_bytes
+        return self.WINDOWS * self.window_bytes
 
 
 # _get_owned_interior is private to the standard library, so keep it here. It
@@ -69,6 +61,8 @@ struct ReadPlan(Movable):
     var _next: Int64
     var _longest: Int
     """The bytes of the longest chunk."""
+    var _total: Int
+    """The bytes of all chunks."""
 
     def __init__(out self, var columns: List[List[FileRange]]):
         """Plan to decode columns in the order listed.
@@ -80,9 +74,11 @@ struct ReadPlan(Movable):
         self._order = [i for i in range(len(self._columns))]
         self._next = 0
         self._longest = 0
+        self._total = 0
         for chunks in self._columns:
             for chunk in chunks:
                 self._longest = max(self._longest, chunk.length)
+                self._total += chunk.length
 
     def __init__(
         out self, var columns: List[List[FileRange]], costs: List[Int]
@@ -108,48 +104,69 @@ struct ReadPlan(Movable):
         return self._order[i]
 
 
-struct _Window(Movable):
+@fieldwise_init
+struct _Window(ImplicitlyCopyable):
     """One requested piece of a chunk."""
 
     var column: Int
     var chunk: Int
     var range: FileRange
-    var id: RequestId
-    var buffer: Optional[AlignedBuffer]
-    """The bytes, once the read has finished."""
-    var error: Optional[Error]
-
-    def __init__(
-        out self, column: Int, chunk: Int, range: FileRange, id: RequestId
-    ):
-        self.column = column
-        self.chunk = chunk
-        self.range = range
-        self.id = id
-        self.buffer = None
-        self.error = None
 
     def end(self) -> Int:
         return self.range.offset + self.range.length
 
 
+def _open(
+    file: SharedFile, plan: ReadPlan, ahead: ReadAhead
+) raises -> BatchReader:
+    """Open a file for the windows of one reader."""
+
+    def reader(method: ReadMethod) raises {imm} -> BatchReader:
+        return BatchReader(
+            # Reopen the descriptor. The path may name another file by now.
+            ["/proc/self/fd/" + String(file.fd().unsafe_fd())],
+            method=method,
+            # The longest chunk may be empty, but a batch may not.
+            batch_bytes=max(1, min(ahead.window_bytes, plan._longest)),
+            max_samples=1,
+            # A window is at most two pieces of 512 KiB. Unaligned direct reads
+            # can add a block of 128 KiB for each unit of depth.
+            depth=4,
+        )
+
+    if ahead.bypass_cache:
+        return reader(.direct)
+    # A single window has nothing to overlap, so save setting up a ring. Don't
+    # use .auto. It may map the file, and then a file that shrinks meanwhile
+    # ends the process instead of raising an error.
+    if plan._total > ahead.window_bytes:
+        try:
+            return reader(.uring)
+        except:
+            # Many containers block io_uring.
+            pass
+    return reader(.pread)
+
+
 struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
     """Sequential access to the claimed columns of a plan, for one thread.
 
-    Holds at most the buffers of its ReadAhead, counting those in flight, plus
-    one page or header that crosses them. A failed read raises only when
-    its bytes are used. Dropping the reader waits for the reads in flight.
+    Holds the two windows of its ReadAhead, plus one page or header that crosses
+    them. A failed read raises only when its bytes are used. Dropping the reader
+    waits for the read in flight.
     """
 
-    var _queue: ReadQueue[AlignedBuffer]
+    var _reader: BatchReader
     var _file: SharedFile
+    """Keeps open the descriptor that the reader's path names."""
     var _plan: ImmPointer[ReadPlan, Self.plan_origin]
     var _ahead: ReadAhead
-    var _buffers: Int
-    """Buffers allocated so far."""
-    var _free: List[AlignedBuffer]
-    var _windows: List[_Window]
-    """Requested windows, in the order they are used."""
+    var _window: Optional[_Window]
+    """The piece that the reader's current batch holds."""
+    var _next: Optional[_Window]
+    """The piece requested after it."""
+    var _failure: Optional[Error]
+    """Why the next piece could not be requested."""
     var _claimed: List[Int]
     """Columns to decode, starting with the current one."""
     var _chunk: Int
@@ -159,7 +176,8 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
     var _requested: Int
     """Bytes of that chunk requested so far."""
     var _page: List[UInt8]
-    """A page that crosses windows."""
+    """Bytes that cross windows, ending inside the current one."""
+    var _page_offset: Int
 
     def __init__(
         out self,
@@ -168,24 +186,23 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         *,
         ahead: ReadAhead = .buffered(1),
     ) raises:
-        self._queue = ReadQueue[AlignedBuffer](
-            depth=ahead.windows, allow_fallback=True
-        )
+        self._reader = _open(file, plan[], ahead)
         self._file = file
         self._plan = plan
         self._ahead = ahead
-        self._buffers = 0
-        self._free = []
-        self._windows = []
+        self._window = None
+        self._next = None
+        self._failure = None
         self._claimed = []
         self._chunk = 0
         self._next_chunk = 0
         self._requested = 0
         self._page = []
+        self._page_offset = 0
 
-    def method(self) -> StaticString:
-        """Return "uring" or "pread"."""
-        return self._queue.method()
+    def method(self) -> ReadMethod:
+        """Return .uring, .direct or .pread."""
+        return self._reader.method()
 
     def next_column(mut self) -> Optional[Int]:
         """Move to the next claimed column, dropping what is left of this one.
@@ -193,9 +210,7 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         Return its index in the plan, or None when every column is claimed.
         """
         if len(self._claimed):
-            var column = self._claimed.pop(0)
-            while len(self._windows) and self._windows[0].column == column:
-                self._drop_window()
+            _ = self._claimed.pop(0)
         if not len(self._claimed) and not self._claim():
             return None
         self._chunk = -1
@@ -204,28 +219,14 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
     def next_chunk(mut self):
         """Move to the next chunk of this column. Call it before the first."""
         self._chunk += 1
+        self._page.clear()
 
     def peek(mut self, offset: Int, length: Int) raises -> List[UInt8]:
         """Copy bytes of the current chunk, which stay available.
 
         Both this and `take` need offsets that never decrease within a chunk.
         """
-        if length > self._ahead.window_bytes // 2:
-            return self._read_alone(offset, length)
-        var result = List[UInt8](capacity=length)
-        if length == 0:
-            return result^
-        self._seek(offset)
-        var i = 0
-        while True:
-            self._load(i, offset + len(result))
-            ref window = self._windows[i]
-            var at = offset + len(result) - window.range.offset
-            var count = min(length - len(result), window.range.length - at)
-            result.extend(window.buffer.value().span()[at : at + count])
-            if len(result) == length:
-                return result^
-            i += 1
+        return List(self.take(offset, length))
 
     def take(
         mut self, offset: Int, length: Int
@@ -234,59 +235,86 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         comptime origin = ChunkOrigin[ImmOrigin(origin_of(self))]
         if length == 0:
             return {}
-        self._seek(offset)
-        self._load(0, offset)
-        var at = offset - self._windows[0].range.offset
-        if length <= self._windows[0].range.length - at:
-            # SAFETY: the window keeps its buffer until a later call, which
-            # ends this borrow. The same holds for the page below.
-            return ImmSpan[UInt8, origin](
-                unsafe_ptr=self._windows[0]
-                .buffer.value()
-                .span()
-                .unsafe_ptr()
-                .unsafe_offset(at)
-                .unsafe_mut_cast[False]()
-                .unsafe_origin_cast[origin](),
-                length=length,
-            )
-        if self._page.capacity() < length:
-            # Growing would double the size, and copy the previous page.
-            self._page = []
-            self._page.reserve(length)
-        self._page.resize(unsafe_uninit_length=length)
-        var done = 0
-        while True:
-            ref window = self._windows[0]
-            var count = min(length - done, window.range.length - at)
-            unsafe_memcpy(
-                dest=self._page.unsafe_ptr().unsafe_offset(done),
-                src=window.buffer.value().span().unsafe_ptr().unsafe_offset(at),
-                count=count,
-            )
-            done += count
-            if done == length:
-                return ImmSpan[UInt8, origin](
-                    unsafe_ptr=self._page.unsafe_ptr()
-                    .unsafe_mut_cast[False]()
-                    .unsafe_origin_cast[origin](),
-                    length=length,
+        var kept = offset - self._page_offset
+        if len(self._page) and 0 <= kept < len(self._page):
+            if kept + length <= len(self._page):
+                # SAFETY: only a later call changes the page, which ends this
+                # borrow. The same holds for the window below.
+                return (
+                    Span(self._page)
+                    .as_imm()[kept : kept + length]
+                    .unsafe_origin_cast[origin]()
                 )
-            self._drop_window()
-            self._load(0, offset + done)
-            at = 0
+            if not self._holds(offset):
+                self._extend(offset, length)
+                return Span(self._page).as_imm().unsafe_origin_cast[origin]()
+        else:
+            self._seek(offset)
+        var window = self._window.value()
+        if offset + length <= window.end():
+            var at = offset - window.range.offset
+            return (
+                self._reader.current()
+                .bytes[at : at + length]
+                .unsafe_origin_cast[origin]()
+            )
+        self._extend(offset, length)
+        return Span(self._page).as_imm().unsafe_origin_cast[origin]()
 
-    def _read_alone(mut self, offset: Int, length: Int) raises -> List[UInt8]:
-        """Read bytes that the windows may be too small for."""
-        var id = self._queue.read(
-            self._file, FileRange(offset, length), AlignedBuffer(length)
+    def _holds(self, offset: Int) -> Bool:
+        """Return whether the current window has this byte of the chunk."""
+        guard case .some(window) = self._window else:
+            return False
+        return (
+            len(self._claimed) != 0
+            and window.column == self._claimed[0]
+            and window.chunk == self._chunk
+            and window.range.offset <= offset < window.end()
         )
+
+    def _extend(mut self, offset: Int, length: Int) raises:
+        """Collect bytes that cross windows in the page buffer."""
+        var page = List[UInt8]()
+        swap(page, self._page)
+        var kept = offset - self._page_offset
+        self._page_offset = offset
+        if not 0 <= kept < len(page):
+            kept = len(page)
+        if kept or page.capacity() < length:
+            # Keep what a peek collected from windows that are gone.
+            var tail = List(Span(page)[kept:])
+            page.clear()
+            if page.capacity() < length:
+                # Growing would double the size, so allocate it exactly.
+                page = List[UInt8](capacity=length)
+            page.extend(Span(tail))
         while True:
-            guard case .some(var done) = self._queue.wait() else:
-                raise Error("A requested read is missing")
-            if done.id == id:
-                return List(done^.take().span())
-            self._keep(done^)
+            var at = offset + len(page)
+            if not self._holds(at):
+                self._advance()
+                if not self._holds(at):
+                    raise Error("Read past the end of a column chunk")
+            var window = self._window.value()
+            var start = at - window.range.offset
+            var count = min(length - len(page), window.end() - at)
+            page.extend(self._reader.current().bytes[start : start + count])
+            if len(page) == length:
+                break
+        self._page = page^
+
+    def _seek(mut self, offset: Int) raises:
+        """Load the window that holds an offset of the current chunk."""
+        while not self._holds(offset):
+            if case .some(window) = self._window:
+                if window.column == self._claimed[0] and (
+                    window.chunk > self._chunk
+                    or (
+                        window.chunk == self._chunk
+                        and offset < window.range.offset
+                    )
+                ):
+                    raise Error("Read outside the current column chunk")
+            self._advance()
 
     def _claim(mut self) -> Bool:
         """Add a column to request, or return False if none is left."""
@@ -297,101 +325,63 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         self._requested = 0
         return True
 
-    def _request(mut self) raises:
-        """Request as many windows as there are buffers."""
-        var added = False
-        while len(self._free) or self._buffers < self._ahead.windows:
+    def _request(mut self):
+        """Request the next window, if the plan has one."""
+        while True:
+            if not len(self._claimed):
+                return
             var column = self._claimed[len(self._claimed) - 1]
             ref chunks = self._plan[]._columns[column]
             if self._next_chunk == len(chunks):
                 if not self._claim():
-                    break
+                    return
                 continue
             var chunk = chunks[self._next_chunk]
             if self._requested == chunk.length:
                 self._next_chunk += 1
                 self._requested = 0
                 continue
-            var range = FileRange(
-                chunk.offset + self._requested,
-                # Direct reads avoid a copy if they start at a multiple of this.
-                min(
-                    self._ahead.window_bytes
-                    - (chunk.offset + self._requested)
-                    % self._ahead.window_bytes,
-                    chunk.length - self._requested,
-                ),
+            var offset = chunk.offset + self._requested
+            # Direct reads avoid a copy if they start at a multiple of this.
+            var size = self._ahead.window_bytes
+            var length = min(
+                size - offset % size, chunk.length - self._requested
             )
-            var buffer: AlignedBuffer
-            if len(self._free):
-                buffer = self._free.pop()
-            else:
-                buffer = AlignedBuffer(
-                    min(self._ahead.window_bytes, self._plan[]._longest)
-                )
-                self._buffers += 1
-            var id = self._queue.read(self._file, range, buffer^)
-            self._windows.append(_Window(column, self._next_chunk, range, id))
-            self._requested += range.length
-            added = True
-        if added:
-            self._queue.submit()
+            self._next = _Window(
+                column, self._next_chunk, FileRange(offset, length)
+            )
+            self._requested += length
+            try:
+                self._reader.submit([Sample(0, offset, length)])
+            except error:
+                # Without a queue this already read, so keep the error until
+                # the bytes are needed.
+                self._failure = error^
+            return
 
-    def _request_until(mut self, count: Int) raises:
-        """Request at least `count` windows, which must fit the bound."""
-        self._request()
-        while len(self._windows) < count:
-            # Reads of dropped windows hold their buffers until they finish.
-            guard self._queue.pending() else:
-                raise Error("Read past the planned column chunks")
-            self._collect()
+    def _advance(mut self) raises:
+        """Replace the current window by the next one, and read ahead."""
+        if not self._next:
             self._request()
-
-    def _seek(mut self, offset: Int) raises:
-        """Drop the windows before an offset of the current chunk."""
-        while True:
-            self._request_until(1)
-            ref window = self._windows[0]
-            if window.column != self._claimed[0] or window.chunk > self._chunk:
-                raise Error("Read past the end of a column chunk")
-            if window.chunk == self._chunk and offset < window.end():
-                if offset < window.range.offset:
-                    raise Error("Read before the current column chunk offset")
-                return
-            self._drop_window()
-
-    def _load(mut self, i: Int, offset: Int) raises:
-        """Wait for window i, which must continue the chunk at an offset."""
-        self._request_until(i + 1)
-        if (
-            self._windows[i].column != self._claimed[0]
-            or self._windows[i].chunk != self._chunk
-            or offset < self._windows[i].range.offset
+        guard case .some(var next) = self._next else:
+            raise Error("Read past the planned column chunks")
+        # Leave the bytes of a later chunk or column alone.
+        var current = next.column == self._claimed[0]
+        if next.column in self._claimed[1:] or (
+            current and next.chunk > self._chunk
         ):
             raise Error("Read past the end of a column chunk")
-        while not self._windows[i].buffer:
-            self._collect()
-        if case .some(ref error) = self._windows[i].error:
-            raise error.copy()
-
-    def _collect(mut self) raises:
-        """Wait for any request to finish."""
-        guard case .some(var done) = self._queue.wait() else:
-            raise Error("A requested window is missing")
-        self._keep(done^)
-
-    def _keep(mut self, var done: Finished[AlignedBuffer]):
-        """Give a finished read to its window, or recycle its buffer."""
-        for i in range(len(self._windows)):
-            if self._windows[i].id == done.id:
-                self._windows[i].error = done.error.copy()
-                self._windows[i].buffer = done^.into_buffer()
-                return
-        # Its window was dropped before the read finished.
-        self._free.append(done^.into_buffer())
-
-    def _drop_window(mut self):
-        """Drop the first window. A read in flight keeps its buffer for now."""
-        var window = self._windows.pop(0)
-        if window.buffer:
-            self._free.append(window.buffer.take())
+        self._next = None
+        self._window = None
+        var failure: Optional[Error] = None
+        swap(failure, self._failure)
+        if not failure:
+            try:
+                _ = self._reader.finish()
+                self._window = next
+            except error:
+                failure = error^
+        self._request()
+        # Nobody needs the bytes of an abandoned column.
+        if failure and current:
+            raise failure.take()

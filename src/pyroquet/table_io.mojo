@@ -145,7 +145,8 @@ def load_table(
 
     Set direct to bypass the page cache with O_DIRECT, for a large file that
     isn't cached and won't be read again soon. Read-ahead then holds up to
-    2 MiB per worker. This raises if the filesystem doesn't support it.
+    2.5 MiB per worker. This raises if the filesystem doesn't support it, or if
+    the system blocks io_uring.
     """
     if workers < 1:
         raise Error("Expected a positive worker count")
@@ -231,7 +232,7 @@ def load_table(
             matched = True
         if not matched:
             raise Error("Selected field is not a supported flat column")
-    var file = source^.share(direct=direct)
+    var file = source^.share()
     var columns = List[Column](capacity=len(indices))
     # Decode numeric columns in parallel if there are several in a row. One reader
     # on this thread handles everything between those.

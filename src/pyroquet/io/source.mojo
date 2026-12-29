@@ -1,7 +1,7 @@
 """One open Parquet file, read at explicit offsets."""
 
 from std.io.file import FileHandle
-from io_uring import DirectFile, PositionedReader, SharedFile
+from io_uring import PositionedReader, SharedFile
 
 
 trait PageSource:
@@ -19,13 +19,11 @@ struct FileSource(Movable, PageSource):
     ring. Column chunks go through a ChunkReader over `share`.
     """
 
-    var _path: String
     var _file: FileHandle
     var _reader: PositionedReader
     var _size: Int
 
     def __init__(out self, path: String) raises:
-        self._path = path
         self._file = open(path, "r")
         # io_uring has no call for the size of an open file. No read uses the
         # cursor that this moves.
@@ -41,22 +39,6 @@ struct FileSource(Movable, PageSource):
     def peek(mut self, offset: Int, length: Int) raises -> List[UInt8]:
         return self._reader.read_exact_at(self._file, offset, length)
 
-    def share(deinit self, *, direct: Bool = False) raises -> SharedFile:
-        """Hand over the open file, for readers on any thread.
-
-        Args:
-            direct: Bypass the page cache, or raise if the filesystem can't.
-        """
-        var file = SharedFile(self._file^)
-        if not direct:
-            return file
-        # Reopen this descriptor, because the path may name another file by now.
-        var descriptor = "/proc/self/fd/" + String(file.fd().unsafe_fd())
-        var unbuffered: SharedFile
-        try:
-            unbuffered = SharedFile(DirectFile(descriptor))
-        except error:
-            raise Error(self._path + ": no direct I/O: " + String(error))
-        # Keep the descriptor open until here.
-        _ = file^
-        return unbuffered^
+    def share(deinit self) -> SharedFile:
+        """Hand over the open file, for readers on any thread."""
+        return SharedFile(self._file^)

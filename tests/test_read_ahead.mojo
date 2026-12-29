@@ -3,6 +3,7 @@
 from std.os import getenv
 from std.pathlib import Path
 from std.testing import TestSuite, assert_equal, assert_raises, assert_true
+from flywheel import BatchReader
 from io_uring import FileRange, SharedFile
 from numojo.routines.creation import empty
 from pyroquet.compression import compress
@@ -33,7 +34,7 @@ from pyroquet.table_write import (
 from temp_directory import TestDirectory
 
 comptime WINDOW_BYTES = 128 * 1024
-comptime SMALL = ReadAhead(2, WINDOW_BYTES)
+comptime SMALL = ReadAhead(WINDOW_BYTES, bypass_cache=False)
 """The smallest windows, which make most pages cross them."""
 comptime BIG = 9 * WINDOW_BYTES + 77
 """The size of a chunk that no reader can hold at once."""
@@ -112,12 +113,21 @@ def _check_table(table: Table, rows: Int, columns: Int) raises:
                 raise Error("Wrong value in column ", c, " row ", i)
 
 
+def _has_ring() -> Bool:
+    """Return whether this process may use io_uring."""
+    try:
+        _ = BatchReader([], method=.uring)
+        return True
+    except:
+        return False
+
+
 def test_method() raises:
     """Fail if reads don't use the method that the environment names."""
     with TestDirectory() as directory:
         var path = directory + "/bytes"
-        _write_pattern(path, 10)
-        var plan = ReadPlan([[FileRange(0, 10)]])
+        _write_pattern(path, BIG)
+        var plan = ReadPlan([[FileRange(0, BIG)]])
         var reader = ChunkReader(
             FileSource(path).share(), Pointer(to=plan), ahead=SMALL
         )
@@ -125,6 +135,23 @@ def test_method() raises:
         var expected = getenv("PYROQUET_EXPECT_READ_METHOD")
         if expected:
             assert_equal(String(reader.method()), expected)
+        # One window has nothing to overlap, so it doesn't need a ring.
+        var single = ReadPlan([[FileRange(0, 100)], [FileRange(100, 200)]])
+        var small = ChunkReader(
+            FileSource(path).share(), Pointer(to=single), ahead=SMALL
+        )
+        assert_equal(String(small.method()), "pread")
+
+
+def test_direct_needs_a_ring() raises:
+    if _has_ring():
+        return
+    with TestDirectory() as directory:
+        var path = directory + "/table.parquet"
+        _save(path, 1000, 2, 1000)
+        for workers in [1, 2]:
+            with assert_raises(contains="io_uring is unavailable"):
+                _ = load_table(path, workers=workers, direct=True)
 
 
 def test_ranges_across_windows() raises:
@@ -178,11 +205,14 @@ def test_bound_does_not_grow_with_the_chunk() raises:
     with TestDirectory() as directory:
         var path = directory + "/bytes"
         _write_pattern(path, 4 * BIG)
-        for ahead in [SMALL, ReadAhead.direct()]:
+        assert_true(BIG > SMALL.bytes())
+        var aheads: List[ReadAhead] = [SMALL]
+        if _has_ring():
+            aheads.append(ReadAhead.direct())
+        for ahead in aheads:
             var chunks = List[List[FileRange]]()
             for i in range(4):
                 chunks.append([FileRange(i * BIG, BIG)])
-            assert_true(BIG > ahead.bytes())
             var plan = ReadPlan(chunks^)
             var reader = ChunkReader(
                 FileSource(path).share(), Pointer(to=plan), ahead=ahead
@@ -193,16 +223,15 @@ def test_bound_does_not_grow_with_the_chunk() raises:
                     _check(
                         reader.take(c * BIG + at, 30000), c * BIG + at, 30000
                     )
-                    assert_true(reader._buffers <= ahead.windows)
-                    assert_true(len(reader._windows) <= ahead.windows)
-                    assert_true(reader._queue.pending() <= ahead.windows)
+                    assert_true(
+                        reader._reader.batch_bytes() <= ahead.window_bytes
+                    )
                     assert_true(reader._page.capacity() <= 30000)
 
 
 def test_read_ahead_is_shared_between_readers() raises:
     for readers in range(1, 200):
         var ahead = ReadAhead.buffered(readers)
-        assert_true(ahead.windows >= 2)
         assert_true(ahead.bytes() >= 256 * 1024)
         assert_true(
             readers * ahead.bytes()
@@ -218,7 +247,7 @@ def test_read_ahead_is_shared_between_readers() raises:
             _ = reader.next_column()
             reader.next_chunk()
             _check(reader.take(expected, 300), expected, 300)
-            assert_equal(len(reader._windows[0].buffer.value()), 700)
+            assert_equal(reader._reader.batch_bytes(), 700)
 
 
 def test_page_buffers_have_the_exact_size() raises:
@@ -289,7 +318,7 @@ def test_drop_with_reads_in_flight() raises:
             var reader = ChunkReader(
                 FileSource(path).share(),
                 Pointer(to=plan),
-                ahead=ReadAhead.direct(),
+                ahead=ReadAhead.direct() if _has_ring() else SMALL,
             )
             _ = reader.next_column()
             reader.next_chunk()
@@ -340,7 +369,8 @@ def test_page_headers_and_bodies_across_windows() raises:
                 continue
             header = True
             _check_table(load_table(path), ROWS, 1)
-            _check_table(load_table(path, direct=True), ROWS, 1)
+            if _has_ring():
+                _check_table(load_table(path, direct=True), ROWS, 1)
             break
         assert_true(header)
         # Pages of 1.2 MB are larger than all windows of one of two workers.
@@ -364,6 +394,8 @@ def test_page_headers_and_bodies_across_windows() raises:
 
 
 def test_direct_reads_return_the_same_values() raises:
+    if not _has_ring():
+        return
     with TestDirectory() as directory:
         var path = directory + "/table.parquet"
         _save(path, 400_000, 3, 30_011, 1)

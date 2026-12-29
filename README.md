@@ -24,13 +24,12 @@ pixi run --locked package
 
 The bootstrap script installs the pinned toolchain and development readers.
 Pixi builds NuMojo and mojo-snappy from checksum-pinned sources, and
+[Flywheel](https://github.com/Str-Gen/flywheel) and
 [io_uring](https://github.com/Str-Gen/io_uring) from the submodule in `deps/flywheel`.
 Existing environments are checked against the pins.
 
-Files are read through io_uring, and with `pread` where that is blocked. The
-library uses only the io_uring package. An integration test also reads Parquet
-pages with [Flywheel](https://github.com/Str-Gen/flywheel), which supplies that
-package; run it with `pixi run --locked test-flywheel`.
+Flywheel reads column chunks through io_uring, and with `pread` where that is
+blocked.
 
 The release workflow builds a Conda package and attaches it to a draft GitHub
 release after qualification. See [building and distribution](docs/distribution.md)
