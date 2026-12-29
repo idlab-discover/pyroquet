@@ -1,0 +1,40 @@
+# A separate workspace, so that Pyroquet itself needs neither Flywheel nor its
+# submodule.
+[workspace]
+authors = ["Str-Gen <20303842+Str-Gen@users.noreply.github.com>"]
+channels = ["https://conda.modular.com/max", "conda-forge"]
+name = "pyroquet-flywheel"
+platforms = ["linux-64"]
+version = "0.2.0"
+preview = ["pixi-build"]
+
+[tasks]
+test = "mojo run --target-accelerator=none -D ASSERT=all -I ../../src -I ../../tests -I src tests/test_readers.mojo"
+test-blocked = { cmd = "python tests/without_io_uring.py mojo run --target-accelerator=none -D ASSERT=all -I ../../src -I ../../tests -I src tests/test_readers.mojo", env = { PYROQUET_EXPECT_BLOCKED = "1" } }
+build-loader = "mkdir -p ../../build/flywheel && mojo build -O3 -g --target-accelerator=none -D ASSERT=none -I ../../src -I ../../tests/large_files -I src tests/load_flywheel.mojo -o ../../build/flywheel/load"
+check = { depends-on = ["test", "test-blocked"] }
+
+[dependencies]
+mojo = "==1.3.0"
+numojo = { path = "../../conda.recipe/numojo" }
+mojo-snappy = { path = "../../conda.recipe/mojo-snappy" }
+mojo-flywheel = { path = "conda.recipe/mojo-flywheel" }
+mojo-io-uring = { path = "../../deps/flywheel/deps/io_uring/conda.recipe" }
+libzlib = "==1.3.2"
+zstd = "==1.5.7"
+max-core = "==26.8.0"
+
+[activation.env]
+LD_LIBRARY_PATH = "$CONDA_PREFIX/lib"
+
+[feature.packaging.dependencies]
+rattler-build = "==0.76.1"
+
+[feature.packaging.tasks]
+# Each step finds the packages of the ones before it in the output directory, which
+# Rattler-Build also uses as a channel. Run Pyroquet's own conda-build first.
+conda-build = "rattler-build build --recipe ../../deps/flywheel/deps/io_uring/conda.recipe/recipe.yaml --output-dir ../../build/conda -c https://conda.modular.com/max -c conda-forge && rattler-build build --recipe-dir conda.recipe --output-dir ../../build/conda -c https://conda.modular.com/max -c conda-forge"
+
+[environments]
+packaging = { features = ["packaging"], solve-group = "default" }
+default = { features = [], solve-group = "default" }

@@ -29,7 +29,7 @@ parser.add_argument(
     "--candidate", help="Optional paired candidate binary; same lifecycle and projections"
 )
 parser.add_argument(
-    "--candidate-direct", action="store_true", help="Let the candidate bypass the page cache"
+    "--candidate-reader", choices=("io-uring", "direct"), help="For integrations/flywheel"
 )
 parser.add_argument("--workers", type=int, default=1)
 parser.add_argument(
@@ -40,8 +40,8 @@ parser.add_argument(
 a = parser.parse_args()
 if a.cold and set(a.engines) & {"arrow", "duckdb"}:
     parser.error("--cold times one load per process, so choose --engines pyroquet")
-if a.candidate_direct and not a.candidate:
-    parser.error("--candidate-direct needs --candidate")
+if a.candidate_reader and not a.candidate:
+    parser.error("--candidate-reader needs --candidate")
 allowed = sorted(os.sched_getaffinity(0))
 if not 1 <= a.workers <= len(allowed):
     parser.error("Choose a positive worker count within the available logical CPUs")
@@ -71,7 +71,7 @@ def file_hash(path):
 identity = dict(
     workers=a.workers,
     cold=a.cold,
-    candidate_direct=a.candidate_direct,
+    candidate_reader=a.candidate_reader,
     manifest_sha256=file_hash(P / "manifest.json"),
     runner_sha256=file_hash(__file__),
     oracle_sha256=file_hash("tests/large_files/oracle.py"),
@@ -218,8 +218,8 @@ for rd in range(a.rounds):
         base = (
             [
                 str(Path(a.candidate if engine == "candidate" else a.binary).absolute()),
+                *(["--" + a.candidate_reader] if a.candidate_reader and engine == "candidate" else []),
                 *options,
-                *(["--direct"] if a.candidate_direct and engine == "candidate" else []),
                 c["path"],
                 str(c["max_output_bytes"]),
                 "0" if a.cold else "1",

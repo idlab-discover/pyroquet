@@ -16,20 +16,19 @@ Install Git, Python 3, [Pixi](https://pixi.sh) **0.87.0** and
 [uv](https://docs.astral.sh/uv/) **0.12.10**, then:
 
 ```sh
-git clone --recurse-submodules https://github.com/idlab-discover/pyroquet.git
+git clone https://github.com/idlab-discover/pyroquet.git
 cd pyroquet
 python3 tools/bootstrap.py
 pixi run --locked package
 ```
 
 The bootstrap script installs the pinned toolchain and development readers.
-Pixi builds NuMojo and mojo-snappy from checksum-pinned sources, and
-[Flywheel](https://github.com/Str-Gen/flywheel) and
-[io_uring](https://github.com/Str-Gen/io_uring) from the submodule in `deps/flywheel`.
+Pixi builds NuMojo and mojo-snappy from checksum-pinned sources.
 Existing environments are checked against the pins.
 
-Flywheel reads column chunks through io_uring, and with `pread` where that is
-blocked.
+Reading large files through [io_uring](https://github.com/Str-Gen/io_uring) is
+optional. It needs a separate package, [`integrations/flywheel`](integrations/flywheel/README.md).
+Pyroquet itself needs neither io_uring nor Flywheel.
 
 The release workflow builds a Conda package and attaches it to a draft GitHub
 release after qualification. See [building and distribution](docs/distribution.md)
@@ -79,8 +78,7 @@ def main() raises:
     print(table.column(0).name(), table.num_rows())
 ```
 
-The default is one worker. For a large file that isn't cached and that you load
-once, `direct=True` can be faster, because it bypasses the page cache. See [table loading](docs/format-and-api.md#tables-budgets-and-publication)
+The default is one worker. See [table loading](docs/format-and-api.md#tables-budgets-and-publication)
 for the scope of parallelism and the memory budget.
 
 ## What can I read and write?

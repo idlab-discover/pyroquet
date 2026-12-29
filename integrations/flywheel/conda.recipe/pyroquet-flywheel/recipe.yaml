@@ -1,0 +1,72 @@
+context:
+  version: "0.2.0"
+
+package:
+  name: pyroquet-flywheel
+  version: ${{ version }}
+
+# Build this checkout, against the pyroquet package built from it.
+source:
+  path: ../../../..
+  filter:
+    - integrations/flywheel/src/**
+    - integrations/flywheel/tests/test_readers.mojo
+    - tests/read_checks.mojo
+    - tests/temp_directory.mojo
+    - LICENSE
+    - licenses/FLYWHEEL-LICENSE
+    - licenses/IO-URING-LICENSE
+
+build:
+  number: 0
+  string: mojo130_0
+  skip:
+    - target_platform != "linux-64"
+  files:
+    - lib/mojo/pyroquet_flywheel.mojoc
+  script:
+    - mkdir -p "$PREFIX/lib/mojo"
+    - mojo precompile -I "$PREFIX/lib/mojo" integrations/flywheel/src/pyroquet_flywheel -o "$PREFIX/lib/mojo/pyroquet_flywheel.mojoc"
+
+requirements:
+  build:
+    - mojo-compiler ==1.3.0
+  host:
+    - mojo-compiler ==1.3.0
+    - pyroquet ==${{ version }} mojo130_3
+    - mojo-flywheel ==0.1.0 mojo130_2
+    - mojo-io-uring ==0.3.0
+  run:
+    - mojo-compiler ==1.3.0
+    - pyroquet ==${{ version }} mojo130_3
+    - mojo-flywheel ==0.1.0 mojo130_2
+    - mojo-io-uring ==0.3.0
+
+tests:
+  - script:
+      # This reads through io_uring, so the host must permit it.
+      - |
+        set -eu
+        export LD_LIBRARY_PATH="$PREFIX/lib"
+        for assertion in all none; do
+          mojo build -O3 --target-accelerator=none -D ASSERT="$assertion" -I tests integrations/flywheel/tests/test_readers.mojo -o package-test
+          ./package-test
+        done
+    requirements:
+      run:
+        - gcc_linux-64
+    files:
+      source:
+        - integrations/flywheel/tests/test_readers.mojo
+        - tests/read_checks.mojo
+        - tests/temp_directory.mojo
+
+about:
+  homepage: https://github.com/idlab-discover/pyroquet
+  repository: https://github.com/idlab-discover/pyroquet
+  license: Apache-2.0
+  license_file:
+    - LICENSE
+    - licenses/FLYWHEEL-LICENSE
+    - licenses/IO-URING-LICENSE
+  summary: Read Parquet files with Pyroquet through Flywheel and io_uring

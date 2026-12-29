@@ -100,17 +100,14 @@ before charging the next variable-length column. Results and errors
 follow projection order. All workers join before any error leaves the
 loader.
 
-Every loader reads column chunks ahead of the decoder. Each worker has its own
-Flywheel reader over the same open file, so none waits for another. A worker
-claims the next column as soon as it has requested the last bytes of the current
-one. Columns with the most uncompressed bytes come first. Reads use io_uring. If
-the system blocks it, or the selected chunks fit in one read, they use `pread`.
-Readers reopen the file through `/proc/self/fd`, so `/proc` must be mounted.
+Each worker reads column chunks for itself, one window at a time, with `pread`.
+None waits for another. A worker claims the next column as soon as it has
+requested the last bytes of the current one. Columns with the most uncompressed
+bytes come first.
 
 | Memory for reading | Bound |
 |---|---|
-| Read-ahead | 2 MiB for up to 8 workers, and 256 KiB for each further one |
-| Read-ahead with `direct=True` | 2 MiB per worker, plus 512 KiB to align reads |
+| Windows | 1 MiB for up to 8 workers, and 128 KiB for each further one |
 | One stored page per worker, if it crosses windows | `max_page_bytes` |
 | One decoded page per worker, if it is compressed | `max_page_bytes` |
 
@@ -119,10 +116,10 @@ in addition, and the selected output. The same aggregate output limit applies at
 every worker count. An empty projection still retains the input row count. The
 nested loader and individual column APIs use one worker.
 
-`load_table(path, direct=True)` bypasses the page cache with `O_DIRECT`. It
-suits a large file that isn't cached and won't be read again soon. Loading a
-cached file this way is slower. It raises if the filesystem doesn't support it or
-the system blocks io_uring.
+`load_table`, `load_nested_table` and `load_numeric` take the reader as a
+parameter. It can be any type with the trait `pyroquet.io.WindowReader`. The
+separate package [`pyroquet_flywheel`](../integrations/flywheel/README.md) has two
+that use io_uring. Pyroquet itself doesn't depend on it.
 
 Reader output budget: 1 GiB default; raise `max_output_bytes` for larger loads.
 Page/footer/writer budgets bound corresponding staging areas. Output budgets

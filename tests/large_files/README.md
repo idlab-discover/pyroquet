@@ -73,7 +73,8 @@ Add `--cold` to measure loads from the drive. The runner then evicts the file
 before each trial, checks with `mincore` that no page of it is left, and times
 the first load of a new process. This needs `--engines pyroquet`. Kernel threads
 decrypt and verify those reads, so their CPU time is recorded and doesn't count
-as interference. `--candidate-direct` lets the candidate bypass the page cache.
+as interference. `--candidate-reader io-uring` or `direct` selects a reader of the loader that
+`integrations/flywheel` builds with `pixi run build-loader`.
 
 ```sh
 "$PY" "$T/run.py" --cold --workers 8 --engines pyroquet --binary "$B/before/load" \
