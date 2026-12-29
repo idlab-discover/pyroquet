@@ -44,8 +44,6 @@ jobs:
         run: python3 tools/bootstrap.py
       - name: Bootstrap safety controls
         run: python3 -m unittest discover -s tests/bootstrap -p 'test_*.py'
-      - name: Read Parquet pages with Flywheel
-        run: pixi run --locked test-flywheel
       - name: Ordinary release checks
         run: pixi run --locked check-release
       - name: Large candidate checks using the same frozen exporter

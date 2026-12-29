@@ -27,6 +27,7 @@ PINNED = {
     'max-core': ('26.8.0', 'release'),
     'numojo': ('0.12.0', 'mojo130_b377ba1_2'),
     'mojo-snappy': ('0.2.1', 'mojo130_1'),
+    'mojo-flywheel': ('0.1.0', 'mojo130_2'),
 }
 
 
