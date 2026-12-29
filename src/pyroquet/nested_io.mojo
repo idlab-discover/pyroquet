@@ -14,7 +14,7 @@ from .format.pages import (
     _column_chunks,
 )
 from .io.read_ahead import ChunkReader, ReadPlan
-from .io.source import FileSource
+from .io.source import FileSource, PreadReader, WindowReader
 from .format.nested_levels import _NestedLevels
 from .format.flat_pages import _page_body
 from .format.hybrid import _HybridDecoder
@@ -366,7 +366,7 @@ def _level_bytes[
 
 
 def _scan_leaf(
-    mut reader: ChunkReader[_],
+    mut reader: ChunkReader[_, _],
     mut workspace: List[UInt8],
     metadata: FileMetadata,
     plan: _ReadPlan,
@@ -486,7 +486,7 @@ def _page_counts(
 def _read_numeric[
     dtype: DType
 ](
-    mut reader: ChunkReader[_],
+    mut reader: ChunkReader[_, _],
     mut workspace: List[UInt8],
     metadata: FileMetadata,
     plan: _ReadPlan,
@@ -610,7 +610,7 @@ def _read_numeric[
 
 
 def _read_binary(
-    mut reader: ChunkReader[_],
+    mut reader: ChunkReader[_, _],
     mut workspace: List[UInt8],
     metadata: FileMetadata,
     plan: _ReadPlan,
@@ -761,7 +761,9 @@ def _read_binary(
     return Column(schema_node.name(), builder^.freeze())
 
 
-def load_nested_table(
+def load_nested_table[
+    Reader: WindowReader = PreadReader
+](
     path: String,
     var projection: Optional[List[List[String]]] = None,
     max_output_bytes: Int = 1073741824,
@@ -802,7 +804,7 @@ def load_nested_table(
     var scan = ReadPlan(
         [_column_chunks(metadata, column) for column in plan.columns]
     )
-    var levels = ChunkReader(file, Pointer(to=scan))
+    var levels = ChunkReader[Reader](file, Pointer(to=scan))
     var counts = List[Int]()
     while case .some(var i) = levels.next_column():
         var count = _scan_leaf(
@@ -825,7 +827,7 @@ def load_nested_table(
     var chunks = ReadPlan(
         [_column_chunks(metadata, column) for column in plan.columns]
     )
-    var reader = ChunkReader(file, Pointer(to=chunks))
+    var reader = ChunkReader[Reader](file, Pointer(to=chunks))
     var columns = List[Column]()
     while case .some(var i) = reader.next_column():
         var kind = plan.nodes[plan.leaf_nodes[i]].kind()

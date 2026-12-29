@@ -6,16 +6,11 @@ unselected unsupported types, encodings and codecs do not prevent projection.
 """
 from max.algorithm import parallelize
 from compact_protocol import CompactLimits
-from io_uring import SharedFile
 from ._numeric_layout import NUMERIC_DTYPES, NumericLayout
 from .format.metadata import FileMetadata, _read_metadata
 from .format.pages import PageLimits, _column_chunks
-from .io.read_ahead import (
-    ChunkReader,
-    ReadAhead,
-    ReadPlan,
-)
-from .io.source import FileSource
+from .io.read_ahead import ChunkReader, ReadPlan
+from .io.source import FileSource, PreadReader, SharedFile, WindowReader
 from .numojo_io import _matches_numeric, _load_numeric_column
 from .schema import Schema, SchemaNode
 from .table import Table, Column
@@ -23,7 +18,7 @@ from .binary_io import _binary_kind, _binary_overhead, _load_binary_column
 
 
 def _numeric_column(
-    mut reader: ChunkReader[_],
+    mut reader: ChunkReader[_, _],
     mut workspace: List[UInt8],
     metadata: FileMetadata,
     index: Int,
@@ -42,9 +37,10 @@ def _numeric_column(
     raise Error("Expected a numeric column")
 
 
-def _load_group(
+def _load_group[
+    Reader: WindowReader
+](
     file: SharedFile,
-    direct: Bool,
     metadata: FileMetadata,
     indices: ImmSpan[Int, _],
     leaves: ImmSpan[Int, _],
@@ -55,12 +51,12 @@ def _load_group(
 ) raises:
     """Load one consecutive projection of fixed-size numeric leaves.
 
-    Every worker reads ahead for itself, through its own queue, and claims a
-    column when it has nothing left to request.
+    Every worker reads for itself, and claims a column when it has nothing left
+    to request.
     """
     var count = len(indices)
     var readers = min(workers, count)
-    var ahead = ReadAhead.direct() if direct else ReadAhead.buffered(readers)
+    var window_bytes = Reader.window_bytes(readers)
     # The decoder's work grows with what it unpacks more than with what is read.
     var costs = List[Int]()
     for leaf in leaves:
@@ -90,7 +86,9 @@ def _load_group(
     # boundary cannot propagate exceptions.
     def work(worker: Int) {imm}:
         try:
-            var reader = ChunkReader(file, claimed, ahead=ahead)
+            var reader = ChunkReader[Reader](
+                file, claimed, window_bytes=window_bytes
+            )
             var workspace = List[UInt8]()
             while case .some(var i) = reader.next_column():
                 try:
@@ -120,7 +118,9 @@ def _load_group(
         columns.append(results[i].take())
 
 
-def load_table(
+def load_table[
+    Reader: WindowReader = PreadReader
+](
     path: String,
     var projection: Optional[List[String]] = None,
     max_output_bytes: Int = 1073741824,
@@ -128,7 +128,6 @@ def load_table(
     metadata_limits: CompactLimits = CompactLimits(),
     *,
     workers: Int = 1,
-    direct: Bool = False,
 ) raises -> Table:
     """Load all fields, or literal names in the requested order.
 
@@ -139,14 +138,13 @@ def load_table(
     Variable arenas are charged serially. All workers join before returning or
     raising.
 
-    Read-ahead holds at most 2 MiB for up to 8 workers, and 256 KiB for each
-    further one, however large the chunks are.
-    Besides that, budget for one stored and one decoded page per worker.
+    The workers' windows hold 1 MiB for up to 8 workers, and 128 KiB for each
+    further one, however large the chunks are. Besides that, budget for one
+    stored and one decoded page per worker.
 
-    Set direct to bypass the page cache with O_DIRECT, for a large file that
-    isn't cached and won't be read again soon. Read-ahead then holds up to
-    2.5 MiB per worker. This raises if the filesystem doesn't support it, or if
-    the system blocks io_uring.
+    Parameters:
+        Reader: How to read column chunks. The pyroquet_flywheel package has
+            readers that use io_uring, with their own bounds.
     """
     if workers < 1:
         raise Error("Expected a positive worker count")
@@ -255,9 +253,8 @@ def load_table(
         while end < len(indices) and parallel[end] == parallel[i]:
             end += 1
         if parallel[i]:
-            _load_group(
+            _load_group[Reader](
                 file,
-                direct,
                 metadata,
                 Span(indices)[i:end],
                 Span(leaves)[i:end],
@@ -271,8 +268,7 @@ def load_table(
         var plan = ReadPlan(
             [_column_chunks(metadata, leaf) for leaf in leaves[i:end]]
         )
-        var ahead = ReadAhead.direct() if direct else ReadAhead.buffered(1)
-        var reader = ChunkReader(file, Pointer(to=plan), ahead=ahead)
+        var reader = ChunkReader[Reader](file, Pointer(to=plan))
         var workspace = List[UInt8]()
         while reader.next_column():
             var index = indices[i]

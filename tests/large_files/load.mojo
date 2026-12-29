@@ -2,22 +2,20 @@
 from std.sys import argv
 from std.time import perf_counter_ns
 from std.memory import bitcast
+from pyroquet.io import PreadReader, WindowReader
 from pyroquet.table_io import load_table
 
 
-def main() raises:
+def run[Reader: WindowReader](var base: Int) raises:
+    """Load as the arguments from index `base` say."""
     var args = argv()
-    var base = 1
     var workers = 1
-    if len(args) > 2 and args[1] == "--workers":
-        workers = Int(args[2])
-        base = 3
-    var direct = len(args) > base and args[base] == "--direct"
-    base += Int(direct)
+    if len(args) > base + 1 and args[base] == "--workers":
+        workers = Int(args[base + 1])
+        base += 2
     if len(args) < base + 4 or workers < 1:
         raise Error(
-            "Usage: load [--workers N] [--direct] PATH BUDGET REPEATS OUTPUT"
-            " [NAMES ...]"
+            "Usage: load [--workers N] PATH BUDGET REPEATS OUTPUT [NAMES ...]"
         )
     var names = List[String]()
     for i in range(base + 4, len(args)):
@@ -27,12 +25,11 @@ def main() raises:
         raise Error("Negative repetitions")
     for iteration in range(repetitions + 1):
         var start = perf_counter_ns()
-        var table = load_table(
+        var table = load_table[Reader](
             args[base],
             names.copy(),
             Int(args[base + 1]),
             workers=workers,
-            direct=direct,
         )
         var elapsed = perf_counter_ns() - start
         print(
@@ -94,3 +91,7 @@ def main() raises:
                                 file.write_bytes(bytes)
                                 bytes.clear()
                         file.write_bytes(bytes)
+
+
+def main() raises:
+    run[PreadReader](1)

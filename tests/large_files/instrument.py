@@ -125,18 +125,15 @@ def instrument(source):
     )
     path.write_text(text)
     # Waiting happens inside the header and codec phases, which include it.
-    path = package / "io/read_ahead.mojo"
-    text = replace(path.read_text(), "from std.atomic", timer + "from std.atomic")
+    path = package / "io/source.mojo"
+    text = replace(path.read_text(), "from std.ffi", timer + "from std.ffi")
     text = replace(
         text,
-        """        guard case .some(var done) = self._queue.wait() else:
-            raise Error("A requested window is missing")
+        """        self._file.read_into(self._next.offset, Span(self._bytes))
 """,
         """        var read_start = perf_counter_ns()
-        var waited = self._queue.wait()
+        self._file.read_into(self._next.offset, Span(self._bytes))
         print("PHASE read", perf_counter_ns() - read_start)
-        guard case .some(var done) = waited^ else:
-            raise Error("A requested window is missing")
 """,
     )
     path.write_text(text)

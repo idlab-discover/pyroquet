@@ -25,7 +25,7 @@ def environment():
     """Fingerprint the compiler and actual dependency packages used by Pixi."""
     compiler = output(*PIXI, "--version")
     metadata = {}
-    for package in ("mojo-compiler", "max-core", "mojo-snappy", "mojo-flywheel", "mojo-io-uring", "numojo"):
+    for package in ("mojo-compiler", "max-core", "mojo-snappy", "numojo"):
         (record,) = (PREFIX / "conda-meta").glob(f"{package}-[0-9]*.json")
         meta = json.loads(record.read_text())
         metadata[package] = {k: meta[k] for k in ("version", "build", "sha256")}
@@ -34,8 +34,6 @@ def environment():
         "lib/mojo/std.mojoc",
         "lib/mojo/max.mojoc",
         "lib/mojo/mojo_snappy.mojoc",
-        "lib/mojo/flywheel.mojoc",
-        "lib/mojo/io_uring.mojoc",
         "lib/mojo/numojo.mojoc",
         "lib/libKGENCompilerRTShared.so",
         "lib/libAsyncRTMojoBindings.so",

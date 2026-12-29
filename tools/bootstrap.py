@@ -64,15 +64,6 @@ def prepare_oracle(root, uv):
     return verify_oracle(directory, expected)
 
 
-def prepare_submodules(root):
-    """Fetch missing submodules, without moving one that is checked out."""
-    if (root / 'deps/flywheel/deps/io_uring/conda.recipe/recipe.yaml').is_file():
-        return
-    if not (root / '.git').exists():
-        raise RuntimeError('Source archives lack submodules; clone the repository with --recurse-submodules')
-    run(['git', 'submodule', 'update', '--init', '--recursive', '--', 'deps/flywheel'], cwd=root)
-
-
 def tool_version(tool, expected):
     actual = subprocess.check_output([tool, '--version'], text=True).strip()
     if len(actual.split()) < 2 or actual.split()[1] != expected:
@@ -88,7 +79,6 @@ def main():
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
         parser.error('The release environment requires Linux x86-64')
     report = dict(pixi=tool_version(args.pixi, PIXI_VERSION), uv=tool_version(args.uv, UV_VERSION))
-    prepare_submodules(ROOT)
     run([args.pixi, 'install', '--locked'], cwd=ROOT)
     report['oracle'] = prepare_oracle(ROOT, args.uv)
     print(json.dumps(report, indent=2))

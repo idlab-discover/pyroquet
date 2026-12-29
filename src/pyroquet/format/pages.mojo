@@ -5,8 +5,7 @@ verified. V1 and V2 sizes exclude the serialized header. Unknown page types are
 rejected until their corresponding header semantics are supported.
 """
 from compact_protocol import CompactReader, CompactLimits, CompactType
-from io_uring import FileRange
-from ..io.source import FileSource, PageSource
+from ..io.source import FileRange, FileSource, PageSource
 from .footer import _expect
 from .codes import CompressionCodec, Encoding, PageHeaderField, PageType
 from .metadata import (

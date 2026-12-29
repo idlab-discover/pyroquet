@@ -44,14 +44,13 @@ test-hybrid = "mojo run -D ASSERT=all -I src tests/test_hybrid.mojo"
 test-table-write = "mojo run -D ASSERT=all -I src tests/test_table_write.mojo"
 test-numeric-write = "mojo run -D ASSERT=all -I src tests/test_numeric_write.mojo"
 test-publication = "mojo run -D ASSERT=all -I src tests/test_publication.mojo"
-check = { depends-on = ["test-float16", "test-zstd", "test-numeric-mutation", "test-failure-propagation", "test-enums", "test-strings", "test-nested-table", "test-nested-levels", "test-nested-read", "test-nested-write", "smoke", "test-storage", "test-table", "test-read-ahead", "test-read-fallback", "test-parallel", "test-compact", "test-metadata", "test-pages", "test-packed-validity", "test-snappy-pages", "test-hybrid", "test-delta", "test-decoder-bulk", "test-decoder-dictionary", "test-dictionary-gather", "test-nullable-dictionary", "test-numojo", "test-publication", "test-numeric-write", "test-table-write", "test-binary", "test-gzip-writes", "test-gzip-reads"] }
+check = { depends-on = ["test-float16", "test-zstd", "test-numeric-mutation", "test-failure-propagation", "test-enums", "test-strings", "test-nested-table", "test-nested-levels", "test-nested-read", "test-nested-write", "smoke", "test-storage", "test-table", "test-read-ahead", "test-parallel", "test-compact", "test-metadata", "test-pages", "test-packed-validity", "test-snappy-pages", "test-hybrid", "test-delta", "test-decoder-bulk", "test-decoder-dictionary", "test-dictionary-gather", "test-nullable-dictionary", "test-numojo", "test-publication", "test-numeric-write", "test-table-write", "test-binary", "test-gzip-writes", "test-gzip-reads"] }
 test-numojo = "mojo run -D ASSERT=all -I src tests/test_numojo.mojo"
 test-pages = "mojo run -D ASSERT=all -I src tests/test_pages.mojo"
 test-metadata = "mojo run -D ASSERT=all -I src tests/test_metadata.mojo"
 test-compact = "mojo run -D ASSERT=all -I src tests/test_compact.mojo"
 package-compact = "mkdir -p build && mojo precompile src/compact_protocol -o build/compact_protocol.mojoc"
 test-read-ahead = "mojo run -D ASSERT=all -I src tests/test_read_ahead.mojo"
-test-read-fallback = { cmd = "python tests/without_io_uring.py mojo run -D ASSERT=all -I src tests/test_read_ahead.mojo", env = { PYROQUET_EXPECT_READ_METHOD = "pread" } }
 test-parallel = "mojo run -D ASSERT=all -I src tests/test_parallel.mojo"
 test-table = "mojo run -D ASSERT=all -I src tests/test_table.mojo"
 smoke = "mojo run -I src tests/smoke.mojo"
@@ -63,8 +62,6 @@ format = "mojo format src tests examples"
 mojo = "==1.3.0"
 numojo = { path = "conda.recipe/numojo" }
 mojo-snappy = { path = "conda.recipe/mojo-snappy" }
-mojo-flywheel = { path = "conda.recipe/flywheel" }
-mojo-io-uring = { path = "deps/flywheel/deps/io_uring/conda.recipe" }
 libzlib = "==1.3.2"
 zstd = "==1.5.7"
 max-core = "==26.8.0"
@@ -76,9 +73,7 @@ LD_LIBRARY_PATH = "$CONDA_PREFIX/lib"
 rattler-build = "==0.76.1"
 
 [feature.packaging.tasks]
-# The io_uring recipe comes first, because Flywheel and pyroquet find that package
-# in the output directory, which Rattler-Build also uses as a channel.
-conda-build = "rattler-build build --recipe deps/flywheel/deps/io_uring/conda.recipe/recipe.yaml --output-dir build/conda -c https://conda.modular.com/max -c conda-forge && rattler-build build --recipe-dir conda.recipe --output-dir build/conda -c https://conda.modular.com/max -c conda-forge"
+conda-build = "rattler-build build --recipe-dir conda.recipe --output-dir build/conda -c https://conda.modular.com/max -c conda-forge"
 
 [environments]
 packaging = { features = ["packaging"], solve-group = "default" }

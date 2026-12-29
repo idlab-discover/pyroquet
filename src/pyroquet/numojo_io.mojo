@@ -25,7 +25,7 @@ from .format.flat_pages import _page_body, _flat_page_values, _u32
 
 
 from .io.read_ahead import ChunkReader, ReadPlan
-from .io.source import FileSource
+from .io.source import FileSource, PreadReader, WindowReader
 from .numeric_column import NumericColumn, _check_numeric
 from .format.codes import Encoding, PageType
 
@@ -412,7 +412,7 @@ def _check_dictionary_header[dtype: DType](h: PageHeader, limit: Int) raises:
 
 
 def load_numeric[
-    dtype: DType
+    dtype: DType, Reader: WindowReader = PreadReader
 ](
     path: String,
     column_name: String,
@@ -450,7 +450,7 @@ def load_numeric[
     if selected == -1:
         raise Error("Top-level column not found: " + column_name)
     var plan = ReadPlan([_column_chunks(metadata, column_index)])
-    var reader = ChunkReader(source^.share(), Pointer(to=plan))
+    var reader = ChunkReader[Reader](source^.share(), Pointer(to=plan))
     _ = reader.next_column()
     var workspace = List[UInt8]()
     return _load_numeric_column[dtype](
@@ -467,7 +467,7 @@ def load_numeric[
 def _load_numeric_column[
     dtype: DType
 ](
-    mut reader: ChunkReader[_],
+    mut reader: ChunkReader[_, _],
     mut workspace: List[UInt8],
     metadata: FileMetadata,
     selected: Int,

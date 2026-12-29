@@ -1,52 +1,20 @@
-"""Column chunks read ahead of the decoder, within a fixed amount of memory.
+"""Column chunks in the order they are decoded, within a fixed amount of memory.
 
 A ReadPlan lists the file ranges of every selected column. Each worker owns one
-ChunkReader, which claims columns from the plan. Flywheel loads the next window
-while the worker decodes the current one. The next column is claimed as soon as
-the current one has no more bytes to request, so the drive stays busy across
-column boundaries.
+ChunkReader, which claims columns from the plan and asks a WindowReader for the
+next window as soon as it has the current one. The next column is claimed when
+the current one has no more bytes to request, so a WindowReader that reads ahead
+keeps the drive busy across column boundaries.
 """
 
 from std.atomic import Atomic
-from flywheel import BatchReader, ReadMethod, Sample
-from io_uring import FileRange, SharedFile
-from .source import PageSource
-
-
-@fieldwise_init
-struct ReadAhead(ImplicitlyCopyable):
-    """How one reader loads its windows, which bounds its memory."""
-
-    comptime WINDOWS = 2
-    """The window being decoded, and the one being read."""
-
-    var window_bytes: Int
-    """The size of one read and its buffer, which is a power of two."""
-    var bypass_cache: Bool
-    """Whether to read with O_DIRECT."""
-
-    @staticmethod
-    def buffered(readers: Int) -> Self:
-        """Share 2 MiB between up to 8 readers. Further ones add 256 KiB each.
-
-        The kernel already reads ahead of these windows. Every read hands over
-        to a kernel thread, so a lone reader wants large ones. Many readers
-        with large windows push bytes out of the CPU's cache before they are
-        decoded, which was slower even for files that came from the drive.
-        """
-        var bytes = 1024 * 1024
-        while bytes > 128 * 1024 and bytes * readers > 1024 * 1024:
-            bytes //= 2
-        return Self(bytes, bypass_cache=False)
-
-    @staticmethod
-    def direct() -> Self:
-        """Hold 2 MiB for direct I/O, where nothing else reads ahead."""
-        return Self(1024 * 1024, bypass_cache=True)
-
-    def bytes(self) -> Int:
-        return self.WINDOWS * self.window_bytes
-
+from .source import (
+    FileRange,
+    PageSource,
+    PreadReader,
+    SharedFile,
+    WindowReader,
+)
 
 # _get_owned_interior is private to the standard library, so keep it here. It
 # makes using borrowed bytes after the next call to a reader a compile error.
@@ -61,8 +29,6 @@ struct ReadPlan(Movable):
     var _next: Int64
     var _longest: Int
     """The bytes of the longest chunk."""
-    var _total: Int
-    """The bytes of all chunks."""
 
     def __init__(out self, var columns: List[List[FileRange]]):
         """Plan to decode columns in the order listed.
@@ -74,11 +40,9 @@ struct ReadPlan(Movable):
         self._order = [i for i in range(len(self._columns))]
         self._next = 0
         self._longest = 0
-        self._total = 0
         for chunks in self._columns:
             for chunk in chunks:
                 self._longest = max(self._longest, chunk.length)
-                self._total += chunk.length
 
     def __init__(
         out self, var columns: List[List[FileRange]], costs: List[Int]
@@ -116,53 +80,20 @@ struct _Window(ImplicitlyCopyable):
         return self.range.offset + self.range.length
 
 
-def _open(
-    file: SharedFile, plan: ReadPlan, ahead: ReadAhead
-) raises -> BatchReader:
-    """Open a file for the windows of one reader."""
-
-    def reader(method: ReadMethod) raises {imm} -> BatchReader:
-        return BatchReader(
-            # Reopen the descriptor. The path may name another file by now.
-            ["/proc/self/fd/" + String(file.fd().unsafe_fd())],
-            method=method,
-            # The longest chunk may be empty, but a batch may not.
-            batch_bytes=max(1, min(ahead.window_bytes, plan._longest)),
-            max_samples=1,
-            # A window is at most two pieces of 512 KiB. Unaligned direct reads
-            # can add a block of 128 KiB for each unit of depth.
-            depth=4,
-        )
-
-    if ahead.bypass_cache:
-        return reader(.direct)
-    # A single window has nothing to overlap, so save setting up a ring. Don't
-    # use .auto. It may map the file, and then a file that shrinks meanwhile
-    # ends the process instead of raising an error.
-    if plan._total > ahead.window_bytes:
-        try:
-            return reader(.uring)
-        except:
-            # Many containers block io_uring.
-            pass
-    return reader(.pread)
-
-
-struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
+struct ChunkReader[Reader: WindowReader, plan_origin: ImmOrigin](
+    Movable, PageSource
+):
     """Sequential access to the claimed columns of a plan, for one thread.
 
-    Holds the two windows of its ReadAhead, plus one page or header that crosses
-    them. A failed read raises only when its bytes are used. Dropping the reader
-    waits for the read in flight.
+    Holds the windows of its WindowReader, plus one page or header that crosses
+    them. A failed read raises only when its bytes are used.
     """
 
-    var _reader: BatchReader
-    var _file: SharedFile
-    """Keeps open the descriptor that the reader's path names."""
+    var _reader: Self.Reader
     var _plan: ImmPointer[ReadPlan, Self.plan_origin]
-    var _ahead: ReadAhead
+    var _window_bytes: Int
     var _window: Optional[_Window]
-    """The piece that the reader's current batch holds."""
+    """The piece that the reader's current window holds."""
     var _next: Optional[_Window]
     """The piece requested after it."""
     var _failure: Optional[Error]
@@ -184,12 +115,15 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         file: SharedFile,
         plan: ImmPointer[ReadPlan, Self.plan_origin],
         *,
-        ahead: ReadAhead = .buffered(1),
+        window_bytes: Int = Self.Reader.window_bytes(1),
     ) raises:
-        self._reader = _open(file, plan[], ahead)
-        self._file = file
+        """Prepare to read, with windows of a power of two bytes."""
+        # The longest chunk may be empty, but a window may not.
+        self._reader = Self.Reader(
+            file, max(1, min(window_bytes, plan[]._longest))
+        )
         self._plan = plan
-        self._ahead = ahead
+        self._window_bytes = window_bytes
         self._window = None
         self._next = None
         self._failure = None
@@ -199,10 +133,6 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         self._requested = 0
         self._page = []
         self._page_offset = 0
-
-    def method(self) -> ReadMethod:
-        """Return .uring, .direct or .pread."""
-        return self._reader.method()
 
     def next_column(mut self) -> Optional[Int]:
         """Move to the next claimed column, dropping what is left of this one.
@@ -253,11 +183,9 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         var window = self._window.value()
         if offset + length <= window.end():
             var at = offset - window.range.offset
-            return (
-                self._reader.current()
-                .bytes[at : at + length]
-                .unsafe_origin_cast[origin]()
-            )
+            return self._reader.window()[at : at + length].unsafe_origin_cast[
+                origin
+            ]()
         self._extend(offset, length)
         return Span(self._page).as_imm().unsafe_origin_cast[origin]()
 
@@ -297,7 +225,7 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
             var window = self._window.value()
             var start = at - window.range.offset
             var count = min(length - len(page), window.end() - at)
-            page.extend(self._reader.current().bytes[start : start + count])
+            page.extend(self._reader.window()[start : start + count])
             if len(page) == length:
                 break
         self._page = page^
@@ -343,7 +271,7 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
                 continue
             var offset = chunk.offset + self._requested
             # Direct reads avoid a copy if they start at a multiple of this.
-            var size = self._ahead.window_bytes
+            var size = self._window_bytes
             var length = min(
                 size - offset % size, chunk.length - self._requested
             )
@@ -352,10 +280,9 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
             )
             self._requested += length
             try:
-                self._reader.submit([Sample(0, offset, length)])
+                self._reader.submit(FileRange(offset, length))
             except error:
-                # Without a queue this already read, so keep the error until
-                # the bytes are needed.
+                # Keep the error until the bytes are needed.
                 self._failure = error^
             return
 
@@ -377,7 +304,7 @@ struct ChunkReader[plan_origin: ImmOrigin](Movable, PageSource):
         swap(failure, self._failure)
         if not failure:
             try:
-                _ = self._reader.finish()
+                self._reader.finish()
                 self._window = next
             except error:
                 failure = error^

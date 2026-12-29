@@ -44,7 +44,7 @@ def _binary_leaf_kind(node: SchemaElement) -> Int:
 
 
 def _load_binary_column(
-    mut reader: ChunkReader[_],
+    mut reader: ChunkReader[_, _],
     mut workspace: List[UInt8],
     metadata: FileMetadata,
     selected: Int,

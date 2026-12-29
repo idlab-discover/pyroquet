@@ -5,15 +5,14 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PRELUDE = """from io_uring import FileRange
-from pyroquet.io.read_ahead import ChunkReader, ReadPlan
-from pyroquet.io.source import FileSource
+PRELUDE = """from pyroquet.io.read_ahead import ChunkReader, ReadPlan
+from pyroquet.io.source import FileRange, FileSource, PreadReader
 
 """
 SETUP = """
 def main() raises:
     var plan = ReadPlan([[FileRange(0, 100)], [FileRange(100, 100)]])
-    var reader = ChunkReader(FileSource("file").share(), Pointer(to=plan))
+    var reader = ChunkReader[PreadReader](FileSource("file").share(), Pointer(to=plan))
     _ = reader.next_column()
     reader.next_chunk()
     var bytes = reader.take(0, 10)
@@ -36,8 +35,8 @@ CASES = {
     print(bytes[0])
 """),
     "use_after_reader": (False, """
-def consume(var reader: ChunkReader[_]):
-    print(reader.method())
+def consume(var reader: ChunkReader[_, _]):
+    print(reader._requested)
 """ + SETUP + """
     consume(reader^)
     print(bytes[0])
@@ -45,7 +44,7 @@ def consume(var reader: ChunkReader[_]):
     "escape_borrow": (False, """
 def escape() raises -> ImmSpan[UInt8, ImmStaticOrigin]:
     var plan = ReadPlan([[FileRange(0, 100)]])
-    var reader = ChunkReader(FileSource("file").share(), Pointer(to=plan))
+    var reader = ChunkReader[PreadReader](FileSource("file").share(), Pointer(to=plan))
     return reader.take(0, 10)
 
 def main() raises:
@@ -55,12 +54,12 @@ def main() raises:
     bytes[0] = 1
 """),
     "plan_outlived": (False, """
-def escape() raises -> ChunkReader[ImmStaticOrigin]:
+def escape() raises -> ChunkReader[PreadReader, ImmStaticOrigin]:
     var plan = ReadPlan([[FileRange(0, 100)]])
-    return ChunkReader(FileSource("file").share(), Pointer(to=plan))
+    return ChunkReader[PreadReader](FileSource("file").share(), Pointer(to=plan))
 
 def main() raises:
-    print(escape().method())
+    print(escape()._requested)
 """),
 }
 
